@@ -55,14 +55,18 @@ class MiniPlayer extends StatelessWidget {
                             overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
-                          [
-                            if (song.ext.isNotEmpty)
-                              song.ext.toUpperCase(),
-                            '边下边播',
-                          ].join(' · '),
+                          hub.error.isEmpty
+                              ? [
+                                  if (song.ext.isNotEmpty)
+                                    song.ext.toUpperCase(),
+                                  '边下边播',
+                                ].join(' · ')
+                              : '播放失败：${hub.error}',
                           style: TextStyle(
                               fontSize: HubFont.cap,
-                              color: HubColors.txtDim),
+                              color: hub.error.isEmpty
+                                  ? HubColors.txtDim
+                                  : HubColors.danger),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

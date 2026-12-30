@@ -170,7 +170,7 @@ class _PlayerPageState extends State<PlayerPage> {
   // ---------- 标题 ----------
   Widget _meta(Song? song) {
     final hub = widget.services.hub;
-    final failed = song == null && hub.error.isNotEmpty;
+    final failed = hub.error.isNotEmpty;
     return Padding(
       padding: const EdgeInsets.only(top: 20),
       child: Column(
@@ -187,7 +187,7 @@ class _PlayerPageState extends State<PlayerPage> {
           const SizedBox(height: 5),
           Text(
             failed
-                ? '上一曲播放失败：${hub.error}'
+                ? '播放失败：${hub.error}（点播放重试）'
                 : song == null
                     ? '点搜索结果里的任意一行开始'
                     : [

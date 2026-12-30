@@ -84,19 +84,21 @@ class HubPlayer extends ChangeNotifier {
   }
 
   Future<void> play(Song song) async {
-    error = '';
     final sameSong =
         current != null && current!.src == song.src && current!.id == song.id;
     // 从别处（如收藏页）点播同一首歌时把队列指针校到该行。
     final qi =
         queue.indexWhere((s) => s.src == song.src && s.id == song.id);
     if (qi >= 0) queueIndex = qi;
-    if (sameSong) {
+    // 失败态再点同一首 = 重试，而不是当播放/暂停切换。
+    final retrying = sameSong && error.isNotEmpty;
+    if (sameSong && !retrying) {
       _player.playing ? await _player.pause() : await _player.play();
       notifyListeners();
       return;
     }
     current = song;
+    error = '';
     notifyListeners();
 
     // 播放即下载（幂等：下载中/已完成则 start 内部直接跳过或复用）
@@ -113,8 +115,8 @@ class HubPlayer extends ChangeNotifier {
     while (DateTime.now().isBefore(deadline)) {
       final j = downloads.jobOf(song);
       if (j?.state == JobState.error) {
+        // 保留 current：迷你播放条不闪退，UI 显示失败原因，再点播放=重试。
         error = j!.error.isEmpty ? '拿不到直链' : j.error;
-        current = null;
         notifyListeners();
         return;
       }
@@ -133,7 +135,6 @@ class HubPlayer extends ChangeNotifier {
     }
     if (path == null) {
       error = '缓冲超时（20s 内前缀没就位）';
-      current = null;
       notifyListeners();
       return;
     }
@@ -148,6 +149,11 @@ class HubPlayer extends ChangeNotifier {
   }
 
   Future<void> toggle() async {
+    // 失败态点播放 = 重试当前曲（下载/取直链），不是空播放器上的假播放。
+    if (current != null && error.isNotEmpty) {
+      await play(current!);
+      return;
+    }
     _player.playing ? await _player.pause() : await _player.play();
     notifyListeners();
   }
