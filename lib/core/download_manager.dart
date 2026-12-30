@@ -75,8 +75,9 @@ class DownloadManager extends ChangeNotifier {
       final dir = outDir ?? await _ensureOutDir();
       final ext = song.ext.isEmpty ? extFromUrl(url) : song.ext;
       final base = songBaseName(song);
-      final path =
-          '$dir${Platform.pathSeparator}$base.$ext';
+      final path = '$dir${Platform.pathSeparator}$base.$ext';
+      // 先登记落盘路径再开下：播放器靠它找到「边下边播」的半成品文件。
+      job.filePath = path;
       final token = CancelToken();
       job._token = token;
       final file = await _downloader.download(

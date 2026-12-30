@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'core/download_manager.dart';
+import 'core/player.dart';
 import 'core/search_engine.dart';
 import 'core/song.dart';
 import 'core/sources/http_session.dart';
@@ -40,6 +41,7 @@ class _SearchPageState extends State<SearchPage> {
   final _session = HttpSession();
   late final _engine = SearchEngine(session: _session);
   late final _downloads = DownloadManager(session: _session);
+  late final _hub = HubPlayer(downloads: _downloads);
 
   @override
   void initState() {
@@ -55,6 +57,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _controller.dispose();
+    _hub.dispose();
     _downloads.dispose();
     _engine.dispose();
     _session.close();
@@ -108,7 +111,7 @@ class _SearchPageState extends State<SearchPage> {
           // 结果区：按源分组的列表
           Expanded(
             child: ListenableBuilder(
-              listenable: Listenable.merge([_engine, _downloads]),
+              listenable: Listenable.merge([_engine, _downloads, _hub]),
               builder: (context, _) {
                 if (_engine.keyword.isEmpty) {
                   return Center(
@@ -137,31 +140,8 @@ class _SearchPageState extends State<SearchPage> {
               },
             ),
           ),
-          // 底部播放条（占位）
-          Container(
-            color: HubColors.bgSide,
-            padding: const EdgeInsets.symmetric(
-                horizontal: HubSpace.s4, vertical: HubSpace.s3),
-            child: SafeArea(
-              top: false,
-              child: Row(
-                children: [
-                  const Icon(Icons.music_note, color: HubColors.txtDim),
-                  const SizedBox(width: HubSpace.s2),
-                  Text(
-                    '尚未播放',
-                    style: TextStyle(
-                        color: HubColors.txtDim, fontSize: HubFont.body),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () {},
-                    icon: const Icon(Icons.play_arrow, color: HubColors.txt),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          // 底部播放条（边下边播）
+          _PlayerBar(hub: _hub),
         ],
       ),
     );
@@ -188,8 +168,90 @@ class _SearchPageState extends State<SearchPage> {
               _downloads.start(row);
             }
           },
+          onPlay: () => _hub.play(row),
         ),
     ];
+  }
+}
+
+class _PlayerBar extends StatelessWidget {
+  final HubPlayer hub;
+  const _PlayerBar({required this.hub});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: hub,
+      builder: (context, _) {
+        final song = hub.current;
+        return Container(
+      color: HubColors.bgSide,
+      padding: const EdgeInsets.symmetric(
+          horizontal: HubSpace.s4, vertical: HubSpace.s2),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 播放进度（已播/总时长）
+            StreamBuilder<Duration>(
+              stream: hub.positionStream,
+              builder: (context, snap) {
+                final pos = snap.data ?? Duration.zero;
+                final dur = hub.duration;
+                final value =
+                    (dur == null || dur.inMilliseconds <= 0) ? 0.0 : pos.inMilliseconds / dur.inMilliseconds;
+                return SizedBox(
+                  height: 2,
+                  child: LinearProgressIndicator(
+                    value: value.clamp(0.0, 1.0),
+                    minHeight: 2,
+                  ),
+                );
+              },
+            ),
+            Row(
+              children: [
+                IconButton(
+                  onPressed: song == null ? null : hub.toggle,
+                  icon: Icon(
+                    hub.playing ? Icons.pause : Icons.play_arrow,
+                    color: song == null ? HubColors.txtDim : HubColors.txt,
+                  ),
+                ),
+                const SizedBox(width: HubSpace.s2),
+                Expanded(
+                  child: Text(
+                    song == null
+                        ? '尚未播放'
+                        : '${song.name} - ${song.artist}',
+                    style: TextStyle(
+                        color: song == null
+                            ? HubColors.txtDim
+                            : HubColors.txt,
+                        fontSize: HubFont.body),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (hub.error.isNotEmpty)
+                  Flexible(
+                    child: Text(
+                      hub.error,
+                      style: TextStyle(
+                          fontSize: HubFont.cap, color: HubColors.danger),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+        );
+      },
+    );
   }
 }
 
@@ -238,8 +300,14 @@ class _SongTile extends StatelessWidget {
   final Song song;
   final DownloadJob? job;
   final VoidCallback onTap;
+  final VoidCallback onPlay;
 
-  const _SongTile({required this.song, required this.job, required this.onTap});
+  const _SongTile({
+    required this.song,
+    required this.job,
+    required this.onTap,
+    required this.onPlay,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -294,6 +362,14 @@ class _SongTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                // 播放按钮（边下边播）
+                IconButton(
+                  onPressed: onPlay,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '播放',
+                  icon: const Icon(Icons.play_circle_outline,
+                      color: HubColors.txt, size: 28),
+                ),
               ],
             ),
           ),
