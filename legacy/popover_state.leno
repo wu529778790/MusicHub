@@ -1,0 +1,38 @@
+// popover_state.leno — 播放条两个浮层（歌单 / 歌词）的意图与落地状态（纯逻辑，可离线测）
+//
+// 背景（架构修复 2026-12-29）：player_bar.leno 原先直接用 4 个散落的 bool
+//   （wantPop/popOpen/wantLrc/lrcOpen）手管互斥与高度，规则藏在方法里。
+//   这里收成一个纯状态结构：互斥（同一时间只开一个）、close_all、外盒高度计算。
+//   ⚠ 真正的控件挂/摘仍在 player_bar.apply_pop 里做（回调里不碰控件 ✓）。
+export struct PopoverState {
+    bool wantList = false       // 用户想要歌单浮层吗（点击置意图，tick 落地）
+    bool openList = false       // 歌单浮层实际挂上了吗
+    bool wantLrc = false        // 用户想要歌词浮层吗
+    bool openLrc = false        // 歌词浮层实际挂上了吗
+
+    // 点"列表"图标：开/关切换；开时挤掉歌词（互斥 ✓）
+    func toggle_list() {
+        wantList = not wantList
+        if wantList { wantLrc = false }
+    }
+
+    // 点"词"图标：开/关切换；开时挤掉歌单（互斥 ✓）
+    func toggle_lrc() {
+        wantLrc = not wantLrc
+        if wantLrc { wantList = false }
+    }
+
+    // ESC / 点外面：两个都收
+    func close_all() {
+        wantList = false
+        wantLrc = false
+    }
+
+    // 外盒高度：歌单优先于歌词（与 apply_pop 原算式逐位一致 ✓）
+    func height(float base, float listH, float lrcH): float {
+        float h = base
+        if openList { h = base + listH + 4.0 }
+        eif openLrc { h = base + lrcH + 4.0 }
+        return h
+    }
+}

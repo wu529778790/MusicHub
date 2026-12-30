@@ -1,0 +1,44 @@
+// test_probe_policy.leno — 探测阶段连续超时熔断（纯逻辑，不联网）
+// 跑（仓库根目录）：<发行包>\leno.exe test\test_probe_policy.leno
+import "../probe_policy.leno" as ppol
+
+main() {
+    print("=== 探测熔断策略 ===")
+    var st = new ppol.ProbeState()
+
+    // 第 1 次超时：不熔断
+    st = ppol.note(st, "netease", 5900, 6000, 2)
+    assert_eq(ppol.should_skip(st, "netease"), false)
+    assert_eq(st.slowStreak, 1)
+
+    // 第 2 次超时：该源熔断
+    st = ppol.note(st, "netease", 6000, 6000, 2)
+    assert_eq(ppol.should_skip(st, "netease"), true)
+
+    // 别的源不受影响
+    assert_eq(ppol.should_skip(st, "qq"), false)
+    st = ppol.note(st, "qq", 1200, 6000, 2)
+    assert_eq(ppol.should_skip(st, "netease"), true)
+    assert_eq(st.slowSrc, "")                         // 正常响应清连击（清空当前连击源）
+    assert_eq(st.slowStreak, 0)
+
+    // 正常响应清掉熔断与连击
+    st = ppol.note(st, "netease", 500, 6000, 2)
+    assert_eq(ppol.should_skip(st, "netease"), false)
+    assert_eq(st.slowStreak, 0)
+
+    // 90% 阈值边界：6000ms 超时 ⇒ 5400 算疑似超时，5399 不算
+    var st2 = new ppol.ProbeState()
+    st2 = ppol.note(st2, "qq", 5399, 6000, 2)
+    assert_eq(st2.slowStreak, 0)
+    st2 = ppol.note(st2, "qq", 5400, 6000, 2)
+    assert_eq(st2.slowStreak, 1)
+
+    // 换源 ⇒ 连击重新计数
+    st2 = ppol.note(st2, "kugou", 6000, 6000, 2)
+    assert_eq(st2.slowSrc, "kugou")
+    assert_eq(st2.slowStreak, 1)
+    assert_eq(ppol.should_skip(st2, "qq"), false)
+
+    print("test_probe_policy passed")
+}

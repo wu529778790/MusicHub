@@ -1,0 +1,69 @@
+// test_playlist_store.leno — 收藏夹的**真文件读写**回归（纯逻辑、无 SDL3 ⇒ 无 GUI 可跑 ✓）
+//
+// ⚠ 会真写用户配置目录下的 `MusicHub/favorites.json`（Windows %APPDATA% /
+//   Linux/macOS $XDG_CONFIG_HOME）：**测完把原内容写回去**，不留痕 ✓
+//   （与 test_history 同一套思路：读写必须真的过一遍文件系统才算测过 ✓）
+// 跑：build\leno.exe test\test_playlist_store.leno
+import jsons
+import "../playlist_store.leno" as favs
+import "../songrow.leno" as srow
+
+main() {
+    print("=== 收藏夹（真文件）===")
+    print("   " + favs.store_path())
+
+    Array[srow.SongRow] keep = favs.load()          // 先记下原来的（测完放回去 ✓）
+
+    // ① 清空
+    favs.clear()
+    assert_eq(favs.count(), 0)
+
+    // ② 加两首；跨源同"歌名+歌手"算同一首（去重键不认 src/id ✓）
+    srow.SongRow a = srow.from_row(["1", "晴天", "周杰伦", "叶惠美", "269", "mp3", "4.00 MB", "4194304", "kuwo", "", "http://cover/a.jpg"])
+    srow.SongRow b = srow.from_row(["999", "晴天", "周杰伦", "叶惠美", "269", "flac", "28.00 MB", "29360128", "netease", "", "http://cover/b.jpg"])
+    srow.SongRow c = srow.from_row(["2", "以父之名", "周杰伦", "叶惠美", "342", "mp3", "5.20 MB", "5452595", "kugou", "", ""])
+    assert_eq(favs.add(a), true)
+    assert_eq(favs.add(a), false)                   // 重复加入 ⇒ false ✓
+    assert_eq(favs.add(b), false)                   // 跨源同歌 ⇒ 仍是同一首 ✓
+    assert_eq(favs.add(c), true)
+    assert_eq(favs.count(), 2)
+    assert_eq(favs.has(a), true)
+    assert_eq(favs.has(b), true)                    // b 与 a 同键 ✓
+    assert_eq(favs.has(c), true)
+
+    // ③ 归一化去重：首尾空白 / 大小写不影响键 ✓
+    srow.SongRow d = srow.from_row(["3", " shape of you ", " ED SHEERAN ", "", "234", "mp3", "3.50 MB", "3670016", "kuwo", "", ""])
+    srow.SongRow e = srow.from_row(["4", "Shape of You", "ed sheeran", "", "234", "flac", "22.00 MB", "23068672", "qq", "", ""])
+    assert_eq(favs.add(d), true)
+    assert_eq(favs.add(e), false)                   // 与 d 同键 ✓
+    assert_eq(favs.count(), 3)
+
+    // ④ 顺序 = 添加顺序（旧→新；"播放全部"按这个顺序 ✓）；字段往返不丢 ✓
+    Array[srow.SongRow] got = favs.load()
+    assert_eq(got.len(), 3)
+    assert_eq(got[0].name, "晴天")
+    assert_eq(got[0].src, "kuwo")
+    assert_eq(got[0].cover, "http://cover/a.jpg")
+    assert_eq(got[1].name, "以父之名")
+    assert_eq(got[2].ext, "mp3")
+
+    // ⑤ 删除：按下标 / 按去重键；越界不抛 ✓
+    assert_eq(favs.remove_at(0), true)              // 删掉"晴天"
+    assert_eq(favs.count(), 2)
+    assert_eq(favs.remove_at(99), false)            // 越界 ⇒ false ✓
+    assert_eq(favs.remove_row(d), true)
+    assert_eq(favs.count(), 1)
+    assert_eq(favs.remove_row(e), false)            // 已经不在了 ✓
+
+    // ⑥ 清空
+    favs.clear()
+    assert_eq(favs.count(), 0)
+
+    // ⑦ 恢复原内容（顺序照旧 ✓）
+    for keep to t {
+        favs.add(t)
+    }
+    assert_eq(favs.count(), keep.len())
+
+    print("OK")
+}

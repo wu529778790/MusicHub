@@ -1,0 +1,624 @@
+// music_source.leno — **音源注册表**（壳子化第一步：引擎只认注册表，不认具体源 ✓）
+//
+// 分层（★ 2026-12-28，见 docs/壳子化与源插件计划.md）：
+//   music_source.leno ← **本文件**：MusicSource 接口（能力位 + 函数值字段）+ 注册表 + 五个内置源的包装
+//   dl_engine.leno    ← 引擎：搜索两阶段 / 下载分片，全部按 id 经 by_id() 分发（不再 import 各 core ✓）
+//   kuwo_core 等      ← 各音源实现细节（搜索/取直链/歌词），**只被本文件 import** ✓
+//   musicdl.leno(CLI) ← 例外：kuwo-only 老入口，直连 kuwo_core（本阶段不动 ✓）
+//
+// 为什么现在做：为"壳子 + 第三方源"路线**留缝** —— 界面与引擎从今天起只跟
+// MusicSource（id + 能力位 + 一组函数值）与注册表说话；将来把源拆出去，
+// 只是"make_xxx 换成外部加载 + 删掉对应 import"，UI 与引擎零改动 ✓
+//
+// 语言事实（实测，写法照 dl_flow.leno 的函数值字段）：
+//   · struct 可以持有 `func(...): ret` 字段，构造用 `new MusicSource()`；
+//   · **调函数类型字段的返回值是 any** ⇒ 调用方一律 `as` 收窄后再用 ✓
+//   · 字段赋值即注册（`s.search = search_kuwo`）；函数值不携带状态 ⇒ 跨线程安全 ✓
+//
+// 超时/探测口径（原 dl_engine 各分支的注释里沉淀的实测值，原样收进能力位）：
+//   · 网易官方未登录只给 320k mp3（netease_core 头部 ③）⇒ probe_always = true，
+//     已有体积也再探一次第三方把无损升上去 ✓
+//   · 音乐库站点自身慢：搜索 ~12–16s ⇒ 35s（原 20s 会整批截断成 0 条 ✗）；
+//     探测（取链 + HEAD）25s；其余源 20s / 6s ✓
+import "./songrow.leno" as srow
+import "WebNet" as net
+import jsons
+import files
+import "./kuwo_core.leno" as kuwo
+import "./kuwo_lyric.leno" as kuwolyric
+import "./netease_core.leno" as netease
+import "./netease_lyric.leno" as netlyric
+import "./kugou_core.leno" as kugou
+import "./kugou_lyric.leno" as kugoulyric
+import "./qq_core.leno" as qq
+import "./qq_lyric.leno" as qqlyric
+import "./yinyueku_core.leno" as yyk
+import "./yinyueku_lyric.leno" as yyklyric
+
+use net.(HttpClient, Response)
+use kuwo.SongInfo
+
+// ==================== 音源接口 ====================
+// 引擎按**能力位 + 函数值**说话，全程不出现具体源名（除 by_id 的回退 ✓）
+export struct MusicSource {
+    string id = ""                // 行协议第 8 段的取值："kuwo" / "netease" / …（songrow.leno 契约 ✓）
+    string name = ""              // 中文显示名（表格「来源」列 ✓）
+    string desc = ""              // 一句话说明（搜索页音源勾选旁 ✓）
+    bool enabled = false          // false = 只进展示表、不进注册表（migu 待移植那种 ✓）
+    // ===== 能力位 =====
+    bool can_probe = false        // 有没有 proberow（阶段 B 逐首补第三方直链/体积）
+    bool probe_always = false     // 已有体积也再探一次（网易：升无损 ✓ 见文件头）
+    int  search_timeout_ms = 20000 // 阶段 A 搜索超时
+    int  probe_timeout_ms = 6000   // 阶段 B 单行探测超时
+    // ===== 实现（函数值；调用返回值是 any ⇒ 调用方收窄 ✓ 见文件头）=====
+    func(HttpClient):void prepare      // 整表替换 UA/头表（原 preparefor 的 switch 体 ✓）
+    func(HttpClient, string, int): Array[Array[string]] search
+    func(HttpClient, Array[string]):void probe
+    func(HttpClient, string): string direct      // 空串 = 拿不到 ✓
+    func(HttpClient, srow.SongRow): string cover // 封面 URL（行里带了就直接用；音乐库永远现取 ✓）
+    func(srow.SongRow, string, string): int savelyric   // (任务, 歌词路径, 模式)；返回字节数，失败 0 ✓
+}
+
+// ==================== 各源包装（薄适配：签名统一 ⇒ 引擎零特判 ✓）====================
+
+// —— prepare：整表替换成该源要的 UA/头表（原 preparefor 的五个 case 原样搬 ✓）
+//   ⚠ 必须整表替换（replaceHeaders）：addHeaders 是追加 ⇒ 多源共用一个客户端时
+//     网易的 Referer 会与 QQ 的叠成两个实现 ✗（原口径照抄 ✓）
+func prep_kuwo(HttpClient c) { c.setUserAgent(kuwo.useragent()); c.replaceHeaders(kuwo.headers()) }
+func prep_netease(HttpClient c) { c.setUserAgent(netease.useragent()); c.replaceHeaders(netease.headers()) }
+func prep_kugou(HttpClient c) { c.setUserAgent(kugou.useragent()); c.replaceHeaders(kugou.headers()) }
+func prep_qq(HttpClient c) { c.setUserAgent(qq.useragent()); c.replaceHeaders(qq.headers()) }
+func prep_yinyueku(HttpClient c) { c.setUserAgent(yyk.useragent()); c.replaceHeaders(yyk.headers()) }
+
+// 没有探测能力的源的占位（酷我：无第三方通路 ⇒ 空过、不发任何请求 ✓）
+func noprobe(HttpClient c, Array[string] row): void { }
+
+// 跨模块函数引用在语义层是 any ⇒ 包一层本地薄函数（类型明确，字段赋值才过类型检查 ✓）
+func probe_netease(HttpClient c, Array[string] row): void { netease.proberow(c, row) }
+func probe_kugou(HttpClient c, Array[string] row): void { kugou.proberow(c, row) }
+func probe_qq(HttpClient c, Array[string] row): void { qq.proberow(c, row) }
+func probe_yinyueku(HttpClient c, Array[string] row): void { yyk.proberow(c, row) }
+
+// —— search：统一吐行。酷我的 SongInfo → 行在这里收口（原 dl_engine.encode 搬来 ✓）
+//   ⚠ 酷我搜索保持**原口径不整表替换**：引擎默认 UA 已是酷我，只设 UA、不动头表 ✓
+func search_kuwo(HttpClient c, string kw, int limit): Array[Array[string]] {
+    Array[SongInfo] songs = kuwo.search(c, kw, limit)
+    Array[Array[string]] rows = []
+    for songs to s {
+        rows.add(kuwo_row(s))
+    }
+    return rows
+}
+// 网易：weapi 要 Referer（netease_core.prepare）；返回的**已经是行**（自带音源标记）⇒ 不必再经 encode ✓
+func search_netease(HttpClient c, string kw, int limit): Array[Array[string]] {
+    prep_netease(c)
+    return netease.searchrows(c, kw, limit)
+}
+// 酷狗：移动端搜索（免签名）⇒ 三档体积与付费标记搜索时就带回来了 ✓
+func search_kugou(HttpClient c, string kw, int limit): Array[Array[string]] {
+    prep_kugou(c)
+    return kugou.searchrows(c, kw, limit)
+}
+// QQ：官方 musicu.fcg（需设备指纹）；搜索响应自带体积/付费标记，内部带空结果重试（qq_core 头部 ② ✓）
+func search_qq(HttpClient c, string kw, int limit): Array[Array[string]] {
+    prep_qq(c)
+    return qq.searchrows(c, kw, limit)
+}
+// 音乐库：搜索不给体积 ⇒ 靠阶段 B 探（yyk_core 头部 ①）；慢站超时由 search_timeout_ms 承担 ✓
+func search_yinyueku(HttpClient c, string kw, int limit): Array[Array[string]] {
+    prep_yinyueku(c)
+    return yyk.searchrows(c, kw, limit)
+}
+
+// kuwo SongInfo → 歌曲行（原 dl_engine.encode 原样搬 ✓ 11 段，见 songrow.leno 契约）
+func kuwo_row(SongInfo s): Array[string] {
+    Array[string] row = []
+    row.add(s.id)
+    row.add(s.name)
+    row.add(s.artist)
+    row.add(s.album)
+    row.add(_str(s.duration))
+    row.add(s.ext)
+    row.add(s.sizeText)
+    row.add(_str(s.sizeBytes))
+    row.add("kuwo")        // F_SRC：显式写 kuwo（issue #10/#17 ✓）
+    row.add("")            // F_URL：搜索阶段不取直链（下载时现取 ✓）
+    row.add(s.cover)       // F_COVER：搜索响应 web_albumpic_short（500px 档 ✓）
+    return row
+}
+
+// —— direct：空串 = 拿不到（引擎"唯一取直链入口"不变 ⇒ 下载与试听仍走同一条路 ✓）
+func direct_kuwo(HttpClient c, string id): string { return kuwo.getdirecturl(c, id) }
+func direct_netease(HttpClient c, string id): string { return netease.getdirecturl(c, id) }
+func direct_kugou(HttpClient c, string id): string { return kugou.getdirecturl(c, id) }
+func direct_qq(HttpClient c, string id): string { return qq.getdirecturl(c, id) }
+func direct_yinyueku(HttpClient c, string id): string { return yyk.getdirecturl(c, id) }
+
+// —— cover：行里带了（job.cover）就直接用；音乐库只带 pic_id ⇒ **永远现取**（原口径 ✓）；QQ 无封面接口
+func cover_kuwo(HttpClient c, srow.SongRow job): string {
+    if job.cover != "" { return job.cover }
+    return kuwo.coverurl(c, job.id)
+}
+func cover_netease(HttpClient c, srow.SongRow job): string {
+    if job.cover != "" { return job.cover }
+    return netease.coverurl(c, job.id)
+}
+func cover_kugou(HttpClient c, srow.SongRow job): string {
+    if job.cover != "" { return job.cover }
+    return kugou.coverurl(c, job.id)
+}
+func cover_qq(HttpClient c, srow.SongRow job): string { return "" }
+func cover_yinyueku(HttpClient c, srow.SongRow job): string { return yyk.coverurl(c, job.id) }
+
+// —— 歌词：统一 (任务, 路径, 模式)。酷狗要**整行**（命中歌词需要歌名与时长 ✓）；
+//   酷我/网易吃模式（"both"/"orig"/"trans"，见 dl_engine.LYRIC_MODE），其余忽略 ✓
+func lyric_kuwo(srow.SongRow job, string path, string mode): int {
+    return kuwolyric.savelyric_mode(job.id, path, mode)
+}
+func lyric_netease(srow.SongRow job, string path, string mode): int {
+    return netlyric.savelyric_mode(job.id, path, mode)
+}
+func lyric_kugou(srow.SongRow job, string path, string mode): int {
+    return kugoulyric.savelyric_by(srow.to_row(job), path)
+}
+func lyric_qq(srow.SongRow job, string path, string mode): int {
+    return qqlyric.savelyric(job.id, path)
+}
+func lyric_yinyueku(srow.SongRow job, string path, string mode): int {
+    return yyklyric.savelyric(job.id, path)
+}
+
+// ==================== 注册表 ====================
+
+// 远程源注册表（阶段 3）：load_remotes() 启动时填充；all() 把内置源 + 远程源一起返回 ✓
+//   为什么放模块级：MusicSource 的函数值不带源参数 ⇒ 远程源靠闭包捕获自己的 base URL；
+//   注册表本身只读（启动时写一次、之后线程里只读 ✓ 实测模块级 var 跨线程可见 ✓）
+Array[MusicSource] g_remotes = []
+
+// 内置源（**顺序 = 原 dl_engine.sources() 的字面量顺序** ⇒ GUI 勾选顺序不变 ✓）
+export func all(): Array[MusicSource] {
+    Array[MusicSource] out = []
+    out.add(make_kuwo())
+    out.add(make_netease())
+    out.add(make_kugou())
+    out.add(make_qq())
+    out.add(make_yinyueku())
+    for g_remotes to r {
+        out.add(r)
+    }
+    return out
+}
+
+func make_kuwo(): MusicSource {
+    MusicSource s = new MusicSource()
+    s.id = "kuwo"
+    s.name = "酷我"
+    s.desc = "官方 mobi.s 取链（DES 加密）+ 第三方兜底"
+    s.enabled = true
+    s.can_probe = false
+    s.probe_always = false
+    s.search_timeout_ms = 20000
+    s.probe_timeout_ms = 6000
+    s.prepare = prep_kuwo
+    s.search = search_kuwo
+    s.probe = noprobe
+    s.direct = direct_kuwo
+    s.cover = cover_kuwo
+    s.savelyric = lyric_kuwo
+    return s
+}
+
+func make_netease(): MusicSource {
+    MusicSource s = new MusicSource()
+    s.id = "netease"
+    s.name = "网易云"
+    s.desc = "weapi（AES×2 + RSA）；未登录只有 320k mp3，付费曲无直链"
+    s.enabled = true
+    s.can_probe = true
+    s.probe_always = true
+    s.search_timeout_ms = 20000
+    s.probe_timeout_ms = 6000
+    s.prepare = prep_netease
+    s.search = search_netease
+    s.probe = probe_netease
+    s.direct = direct_netease
+    s.cover = cover_netease
+    s.savelyric = lyric_netease
+    return s
+}
+
+func make_kugou(): MusicSource {
+    MusicSource s = new MusicSource()
+    s.id = "kugou"
+    s.name = "酷狗"
+    s.desc = "移动端搜索 + CDN 取链（免签名）；免费曲能给 flac，付费曲无直链"
+    s.enabled = true
+    s.can_probe = true
+    s.probe_always = false
+    s.search_timeout_ms = 20000
+    s.probe_timeout_ms = 6000
+    s.prepare = prep_kugou
+    s.search = search_kugou
+    s.probe = probe_kugou
+    s.direct = direct_kugou
+    s.cover = cover_kugou
+    s.savelyric = lyric_kugou
+    return s
+}
+
+func make_qq(): MusicSource {
+    MusicSource s = new MusicSource()
+    s.id = "qq"
+    s.name = "QQ音乐"
+    s.desc = "官方 musicu.fcg（需设备指纹 QIMEI36）；免费曲能给 flac，付费曲无直链"
+    s.enabled = true
+    s.can_probe = true
+    s.probe_always = false
+    s.search_timeout_ms = 20000
+    s.probe_timeout_ms = 6000
+    s.prepare = prep_qq
+    s.search = search_qq
+    s.probe = probe_qq
+    s.direct = direct_qq
+    s.cover = cover_qq
+    s.savelyric = lyric_qq
+    return s
+}
+
+func make_yinyueku(): MusicSource {
+    MusicSource s = new MusicSource()
+    s.id = "yinyueku"
+    s.name = "音乐库"
+    s.desc = "聚合站 api.php（免登录免签名）；代价：列表体积要逐首取直链探出来"
+    s.enabled = true
+    s.can_probe = true
+    s.probe_always = false
+    s.search_timeout_ms = 35000
+    s.probe_timeout_ms = 25000
+    s.prepare = prep_yinyueku
+    s.search = search_yinyueku
+    s.probe = probe_yinyueku
+    s.direct = direct_yinyueku
+    s.cover = cover_yinyueku
+    s.savelyric = lyric_yinyueku
+    return s
+}
+
+// id → 源。不认识（老行没写源/空串/未知值）⇒ 当 kuwo
+//   （与 dl_engine.srcid 的"缺这一项当 kuwo"同口径 ⇒ 向后兼容 ✓）
+export func by_id(string id): MusicSource {
+    for all() to s {
+        if s.id == id { return s }
+    }
+    return make_kuwo()
+}
+
+// 展示表：[id, 显示名, "1"/"0", 说明] —— 原 dl_engine.sources() 的字面量**原样搬** ✓
+//   migu 尚未实现 ⇒ 不进注册表，只在展示表占一行（enabled=false ✓）
+//   移植新源时：本文件加 make_xxx + all() 加一行即可（GUI 不用动 ✓）
+export func source_table(): Array[Array[string]] {
+    Array[Array[string]] out = []
+    for all() to s {
+        string on = "0"
+        if s.enabled { on = "1" }
+        out.add([s.id, s.name, on, s.desc])
+    }
+    out.add(["migu", "咪咕", "0", "待移植"])
+    return out
+}
+
+// ==================== 远程源（HTTP 源协议 · 阶段 3）====================
+// 契约见 docs/源协议草案.md：源服务是独立 HTTP 服务（任意语言），壳子只内置本客户端。
+//   · 每个远程源 = 一个闭包：把 base URL 与源服务自报的 id 收进去（MusicSource 的函数值不带源参数）
+//   · id 命名空间 = "remote:" + base + ":" + 源 id ⇒ 不与内置源 / 另一台服务撞车 ✓
+//   · 超时/能力位来自 /info（夹在 1s..120s）；缺省与内置源同口径（20s / 6s）
+//   · 启动时 load_remotes(urls) 拉 /info 并入注册表；不可达/坏 JSON ⇒ 跳过该 URL（不抛）
+//   · 歌词：服务端只回文本（lrc / lrcx），落盘（含 .lrcx 旁车）留在壳子这边 ✓
+
+// 只允许 http/https URL（★ 2026-12-29 输入边界：远端源可回任意字符串，
+//   file:// / javascript: / 本地路径都不能进下载与封面流程；含空白/控制字符的也拒绝）
+export func http_url_ok(string u): bool {
+    string t = u.trim().to_lower()
+    if not (t.starts_with("http://") or t.starts_with("https://")) { return false }
+    int i = 0
+    while i < t.len() {
+        int b = t.byte(i)
+        if b <= 32 or b == 127 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// base URL 规整：去首尾空白 + 去尾部斜杠 + 仅接受 http/https（否则返回 "" ⇒ 跳过该源）
+func remote_base(string u): string {
+    string s = u.trim()
+    if not http_url_ok(s) { return "" }
+    while s.ends_with("/") { s = s.take(0, s.len() - 1) }
+    return s
+}
+
+// 源 id 命名空间（壳子内部用；表格「来源」列显示的是 name，不显示这个 ✓）
+export func remote_nsid(string base, string sid): string {
+    return "remote:" + remote_base(base) + ":" + sid
+}
+
+// 超时钳位（脏值/离谱值 ⇒ 回落默认；1s..120s）
+func remote_ms(int v, int dflt): int {
+    if v <= 0 { return dflt }
+    if v < 1000 { return 1000 }
+    if v > 120000 { return 120000 }
+    return v
+}
+
+// 服务端一行 JSON → 壳子行协议（11 段，见 songrow.leno 契约；缺字段给默认值）
+//   src 一律改写成命名空间 id（否则 by_id 找不到远程源 ✗）；id 为空 ⇒ 空数组（不可用行）
+export func remote_row(any it, string nsid): Array[string] {
+    Array[string] row = []
+    if it is Dict[string, any] => m {
+        string id = jsons.get_str(m, "id", "")
+        if id == "" { return row }
+        // 远端行里的 url / cover 同样过 scheme 白名单（只收 http/https）
+        string rurl = jsons.get_str(m, "url", "").trim()
+        if not http_url_ok(rurl) { rurl = "" }
+        string rcover = jsons.get_str(m, "cover", "").trim()
+        if not http_url_ok(rcover) { rcover = "" }
+        row.add(id)
+        row.add(jsons.get_str(m, "name", ""))
+        row.add(jsons.get_str(m, "artist", ""))
+        row.add(jsons.get_str(m, "album", ""))
+        row.add(jsons.get_str(m, "duration", ""))
+        row.add(jsons.get_str(m, "ext", ""))
+        row.add(jsons.get_str(m, "sizeText", ""))
+        row.add(_str(jsons.get_int(m, "bytes", 0)))
+        row.add(nsid)                                   // F_SRC：命名空间 id ✓
+        row.add(rurl)
+        row.add(rcover)
+    }
+    return row
+}
+
+// 壳子行 → 服务端行 JSON（/probe 请求体用；字段名与协议草案一致）
+export func remote_rowjson(Array[string] row): Dict[string, any] {
+    Dict[string, any] d = {}
+    d["id"] = srow.rowid(row)
+    d["name"] = srow.rowname(row)
+    d["artist"] = srow.rowartist(row)
+    d["album"] = srow.rowalbum(row)
+    d["duration"] = srow.rowduration(row)
+    d["ext"] = srow.rowext(row)
+    d["sizeText"] = srow.rowsizetext(row)
+    d["bytes"] = srow.rowbytes(row)
+    d["src"] = srow.rowsrc(row)
+    d["url"] = srow.rowurl(row)
+    d["cover"] = srow.rowcover(row)
+    return d
+}
+
+// /info 响应 → 远程源列表（**纯函数**，离线可测 ✓；坏 JSON / 缺 id ⇒ 跳过该源，不抛）
+export func parse_info(string base, string body): Array[MusicSource] {
+    Array[MusicSource] out = []
+    string b = remote_base(base)
+    if b == "" { return out }
+    var root = null
+    try { root = jsons.decode(body) } catch e { return out }
+    if root is Dict[string, any] => m {
+        var arr = jsons.get_obj(m, "sources")
+        if arr is Array => ra {
+            for ra to it {
+                if it is Dict[string, any] => d {
+                    string sid = jsons.get_str(d, "id", "")
+                    if sid == "" { continue }
+                    out.add(make_remote(b, d, sid))
+                }
+            }
+        }
+    }
+    return out
+}
+
+// 一条 /info 源描述 → MusicSource（闭包捕获 base / sid / nsid ⇒ 引擎按原签名直接调 ✓）
+func make_remote(string base, Dict[string, any] d, string sid): MusicSource {
+    string nsid = remote_nsid(base, sid)
+    MusicSource s = new MusicSource()
+    s.id = nsid
+    s.name = jsons.get_str(d, "name", sid)
+    s.desc = jsons.get_str(d, "desc", "远程源")
+    s.enabled = jsons.get_bool(d, "enabled", true)
+    s.can_probe = jsons.get_bool(d, "can_probe", true)
+    s.probe_always = jsons.get_bool(d, "probe_always", false)
+    s.search_timeout_ms = remote_ms(jsons.get_int(d, "search_timeout_ms", 20000), 20000)
+    s.probe_timeout_ms = remote_ms(jsons.get_int(d, "probe_timeout_ms", 6000), 6000)
+
+    // —— prepare：远程源只认 JSON 头（整表替换，别叠上别家 Referer ✓）
+    s.prepare = func(HttpClient c): void {
+        c.setUserAgent("MusicHub")
+        c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+    }
+
+    // —— search：GET /search?src=&kw=&limit= → {rows:[…]}
+    //   ★ 2026-12-29：失败**不再静默吞掉**（原先 catch 后返回空数组 ⇒ 界面把"源服务挂了/限流/坏 JSON"
+    //     显示成"搜到 0 条"）。网络异常 / 非 2xx / 非 JSON 对象一律 throw，
+    //     由 dl_engine.search_source 捕获后带源名报到界面（"搜索出错：远程源：HTTP 500"）。
+    s.search = func(HttpClient c, string kw, int limit): Array[Array[string]] {
+        Array[Array[string]] rows = []
+        c.setUserAgent("MusicHub")
+        c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+        string q = net.buildQuery({"src": sid, "kw": kw, "limit": _str(limit)})
+        Response r = c.get(base + "/search" + q)
+        if not r.ok() { throw "源服务返回 HTTP " + _str(r.statusCode) }
+        var root = jsons.decode(r.body)
+        var m = root as Dict[string, any]
+        if m == null { throw "源服务返回的不是 JSON 对象" }
+        var arr = jsons.get_obj(m, "rows")
+        if arr is Array => ra {
+            for ra to it {
+                Array[string] row = remote_row(it, nsid)
+                if row.len() > 0 { rows.add(row) }
+            }
+        }
+        return rows
+    }
+
+    // —— probe：POST /probe {src, rows:[row]} → {rows:[row]}；原地写回同一行（引擎持有该引用 ✓）
+    //   空字段不覆盖原值（服务端只补 url/ext/bytes 也安全）；bytes 0 同样不覆盖
+    s.probe = func(HttpClient c, Array[string] row): void {
+        try {
+            c.setUserAgent("MusicHub")
+            c.replaceHeaders(["Accept: application/json", "Content-Type: application/json", "User-Agent: MusicHub"])
+            Dict[string, any] d = {}
+            d["src"] = sid
+            Array[Dict[string, any]] rs = [remote_rowjson(row)]
+            d["rows"] = rs
+            Response r = c.post(base + "/probe", jsons.encode(d))
+            if not r.ok() { return }
+            var root = jsons.decode(r.body)
+            if root is Dict[string, any] => m {
+                var arr = jsons.get_obj(m, "rows")
+                if arr is Array => ra {
+                    if ra.len() > 0 {
+                        Array[string] got = remote_row(ra[0], nsid)
+                        if got.len() > 0 {
+                            int i = 0
+                            while i < row.len() and i < got.len() {
+                                bool ok = got[i] != ""
+                                if i == srow.F_BYTES and got[i] == "0" { ok = false }
+                                if ok { row[i] = got[i] }
+                                i = i + 1
+                            }
+                            row[srow.F_SRC] = nsid
+                        }
+                    }
+                }
+            }
+        } catch e {
+            return
+        }
+    }
+
+    // —— direct：GET /direct?src=&id= → {url}
+    s.direct = func(HttpClient c, string id): string {
+        string u = ""
+        try {
+            c.setUserAgent("MusicHub")
+            c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+            Response r = c.get(base + "/direct" + net.buildQuery({"src": sid, "id": id}))
+            if r.ok() {
+                var root = jsons.decode(r.body)
+                if root is Dict[string, any] => m { u = jsons.get_str(m, "url", "").trim() }
+            }
+        } catch e {
+            return ""
+        }
+        if not http_url_ok(u) { return "" }
+        return u
+    }
+
+    // —— cover：行里带了就直接用；没带 ⇒ GET /cover?src=&id= → {url}
+    s.cover = func(HttpClient c, srow.SongRow job): string {
+        if job.cover != "" {
+            if http_url_ok(job.cover) { return job.cover }
+            return ""
+        }
+        string u = ""
+        try {
+            c.setUserAgent("MusicHub")
+            c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+            Response r = c.get(base + "/cover" + net.buildQuery({"src": sid, "id": job.id}))
+            if r.ok() {
+                var root = jsons.decode(r.body)
+                if root is Dict[string, any] => m { u = jsons.get_str(m, "url", "").trim() }
+            }
+        } catch e {
+            return ""
+        }
+        if not http_url_ok(u) { return "" }
+        return u
+    }
+
+    // —— savelyric：GET /lyric?src=&id=&mode= → {lrc, lrcx}；**落盘在壳子**（含 .lrcx 旁车 ✓）
+    //   服务端只给 lrc（没给 lrcx）也行；只给 lrcx 时壳子按 mode 过滤 + 剥标签兜底 ✓
+    s.savelyric = func(srow.SongRow job, string path, string mode): int {
+        string lrc = ""
+        string lrcx = ""
+        HttpClient c = net.createClient()
+        if not c.isOk() { return 0 }
+        defer c.close()
+        try {
+            c.setUserAgent("MusicHub")
+            c.setTimeout(15000)
+            // ★ 2026-12-29：远程源走标准 HTTPS 时保持证书校验（不再全局关闭）
+            c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+            Response r = c.get(base + "/lyric" + net.buildQuery({"src": sid, "id": job.id, "mode": mode}))
+            if not r.ok() { return 0 }
+            var root = jsons.decode(r.body)
+            if root is Dict[string, any] => m {
+                lrc = jsons.get_str(m, "lrc", "")
+                lrcx = jsons.get_str(m, "lrcx", "")
+            }
+        } catch e {
+            return 0
+        }
+        if lrc == "" and lrcx == "" { return 0 }
+        string clean = lrc
+        if clean == "" { clean = kuwolyric.strip_tags_text(kuwolyric.filter_lrcx(lrcx, mode)) }
+        if clean == "" { return 0 }
+        try {
+            files.write(path, clean)
+        } catch e {
+            return 0
+        }
+        if lrcx != "" and mode != "trans" and lrcx != clean {
+            string side = path + ".lrcx"
+            if path.ends_with(".lrc") { side = path.take(0, path.len() - 4) + ".lrcx" }
+            try {
+                files.write(side, lrcx)
+            } catch e {
+                print("[lyric] 逐字旁车写入失败：" + side + "\n")
+            }
+        }
+        return clean.byte_len()
+    }
+    return s
+}
+
+// 拉一个远程服务的 /info（3s 超时；不可达/坏响应 ⇒ 空数组，不抛）
+func fetch_remote_info(string base): Array[MusicSource] {
+    Array[MusicSource] out = []
+    string b = remote_base(base)
+    if b == "" { return out }
+    HttpClient c = net.createClient()
+    if not c.isOk() { return out }
+    defer c.close()
+    try {
+        c.setUserAgent("MusicHub")
+        c.setTimeout(3000)
+        // ★ 2026-12-29：远程源走标准 HTTPS 时保持证书校验（不再全局关闭）
+        c.replaceHeaders(["Accept: application/json", "User-Agent: MusicHub"])
+        Response r = c.get(b + "/info")
+        if not r.ok() { return out }
+        out = parse_info(b, r.body)
+    } catch e {
+        return out
+    }
+    return out
+}
+
+// 替换远程源注册表（load_remotes 与离线测试共用）
+export func set_remotes(Array[MusicSource] rs) {
+    g_remotes = rs
+}
+
+// 启动时加载远程源：逐个 URL 拉 /info 并入注册表（失败/超时跳过该 URL；返回成功并入的源）
+export func load_remotes(Array[string] urls): Array[MusicSource] {
+    Array[MusicSource] out = []
+    for urls to raw {
+        string base = remote_base(_str(raw))
+        if base == "" { continue }
+        Array[MusicSource] got = fetch_remote_info(base)
+        for got to s {
+            out.add(s)
+        }
+    }
+    g_remotes = out
+    return out
+}

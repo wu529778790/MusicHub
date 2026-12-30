@@ -1,0 +1,56 @@
+// test_version_sync.leno — 版本号 / 应用身份「单一事实来源」一致性回归
+//
+// 背景（架构修复 2026-12-29）：版本号原先要手改三处（leno.toml / dl_version.leno / version.txt），
+// app_id 要手改两处（resource.toml / musicdl_gui.leno 的 setAppId）；漏一处就会：
+//   · 标题栏/关于显示旧版本 · 更新检查永远"有新版本" · Linux 任务栏图标丢失
+// 本测试把这几处钉在一起：发版时改漏任何一处，离线回归直接红。
+// 跑（仓库根目录）：<发行包>\leno.exe test\test_version_sync.leno
+import dirs
+import files
+import jsons
+import strings
+import "../dl_version.leno" as ver
+
+// 按行找 `key = "value"`（逐行处理，避免中文字符下 find 的下标口径歧义）
+func pick_value(string text, string key): string {
+    for strings.lines(text) to line {
+        string t = line.trim()
+        if not t.starts_with(key) { continue }
+        string tail = t.slice(key.len(), t.len() - 1)
+        int q1 = strings.find(tail, "\"")
+        if q1 < 0 { continue }
+        string rest = tail.slice(q1 + 1, tail.len() - 1)
+        int q2 = strings.find(rest, "\"")
+        if q2 <= 0 { continue }
+        return rest.slice(0, q2 - 1).trim()
+    }
+    return ""
+}
+
+main() {
+    print("=== 版本 / app_id 一致性 ===")
+    assert_eq(dirs.stat("version.txt").exists, true)
+    assert_eq(dirs.stat("leno.toml").exists, true)
+    assert_eq(dirs.stat("resource.toml").exists, true)
+
+    // ① version.txt（服务端清单）里的 version 必须等于 dl_version.APP_VERSION
+    var j = jsons.decode(files.read("version.txt")) as Dict[string, any]
+    assert_eq(j != null, true)
+    string vfile = jsons.get_str(j, "version", "")
+    assert_eq(vfile, ver.APP_VERSION)
+
+    // ② leno.toml 的 [package] version 必须一致
+    string toml = files.read("leno.toml")
+    string vtoml = pick_value(toml, "version")
+    assert_eq(vtoml, ver.APP_VERSION)
+
+    // ③ resource.toml 的 app_id 与代码里的 setAppId 必须一致（Linux 任务栏图标靠它）
+    string res = files.read("resource.toml")
+    string appid = pick_value(res, "app_id")
+    assert_eq(appid, "MusicHub")
+    string gui = files.read("musicdl_gui.leno")
+    assert_eq(strings.find(gui, "setAppId(\"MusicHub\")") >= 0, true)
+
+    print("   版本 " + ver.APP_VERSION + " · app_id " + appid)
+    print("test_version_sync passed")
+}

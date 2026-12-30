@@ -1,0 +1,130 @@
+// app_store.leno — 应用数据目录与**原子写**（唯一事实源）
+//
+// 背景（架构修复 2026-12-29）：
+//   · 原先 settings / history / favorites 三个模块各自复制了一份 app_dir()，目录名还停在
+//     改名前的 `LenoMusicDl`（dl_settings.leno / dl_history.leno / playlist_store.leno）⇒
+//     改名、迁移都要改三处，且新旧目录并存时没有统一口径。
+//   · 原先直接 `jsons.write_file(path, …)` 整文件覆盖：写到一半崩溃/被杀进程会留下半截 JSON，
+//     下次启动配置/历史直接丢失。这里统一改成 **写 .tmp → 替换目标**。
+//   · 旧目录（LenoMusicDl）继续可读：新目录没有文件时回落旧路径读，下一次 save 自动落到新目录。
+//
+// 目录约定（与旧版一致，只把应用目录名换成 MusicHub）：
+//   Windows    ：%APPDATA%\MusicHub\<file>
+//   Linux/macOS：$XDG_CONFIG_HOME（或 ~/.config）/MusicHub/<file>
+//   ⚠ 不放应用目录：打包后应用目录可能只读、或每次运行换个临时目录 ✓
+import dirs
+import files
+import jsons
+
+export const APP_DIR_NAME = "MusicHub"
+export const LEGACY_DIR_NAME = "LenoMusicDl"
+
+// 平台配置根（Windows 用 APPDATA；类 Unix 用 XDG_CONFIG_HOME 或 ~/.config）
+func config_root(): string {
+    if _os() == "windows" {
+        return _env_or("APPDATA", _tmpdir())
+    }
+    string base = _env_or("XDG_CONFIG_HOME", "")
+    if base != "" { return base }
+    string home = _env_or("HOME", "")
+    if home == "" { return _tmpdir() }
+    return dirs.join(home, ".config")
+}
+
+// 新数据目录（唯一写入目标）
+export func data_dir(): string {
+    return dirs.join(config_root(), APP_DIR_NAME)
+}
+
+// 旧版数据目录（只读兼容）
+export func legacy_dir(): string {
+    return dirs.join(config_root(), LEGACY_DIR_NAME)
+}
+
+// 新路径（写盘一律用它）
+export func store_path(string name): string {
+    return dirs.join(data_dir(), name)
+}
+
+// 旧路径（仅兼容读取）
+export func legacy_path(string name): string {
+    return dirs.join(legacy_dir(), name)
+}
+
+// 读路径：新目录有 ⇒ 新；否则旧目录有 ⇒ 旧；都没有 ⇒ 新（首次写会建新目录）
+export func read_path(string name): string {
+    string np = store_path(name)
+    if dirs.stat(np).exists { return np }
+    string lp = legacy_path(name)
+    if dirs.stat(lp).exists { return lp }
+    return np
+}
+
+// 读文本：文件不在 / 读失败 ⇒ ""（调用方按"没有配置"处理 ✓）
+export func read_text(string name): string {
+    string p = read_path(name)
+    if not dirs.stat(p).exists { return "" }
+    try {
+        return files.read(p)
+    } catch e {
+        return ""
+    }
+}
+
+// 原子写文本：先写 `<name>.tmp`，成功后再替换目标；任何一步失败 ⇒ false 且不破坏旧文件
+export func write_text(string name, string content): bool {
+    try {
+        dirs.mkdir_p(data_dir())
+    } catch e {
+        return false
+    }
+    string dst = store_path(name)
+    string tmp = dst + ".tmp"
+    try {
+        files.write(tmp, content)
+    } catch e {
+        return false
+    }
+    try {
+        if dirs.stat(dst).exists { files.delete(dst) }
+        dirs.rename(tmp, dst)
+    } catch e {
+        try { files.delete(tmp) } catch e2 { print("[store] 清理临时文件失败：" + tmp + "\n") }
+        return false
+    }
+    return true
+}
+
+// 原子写 JSON（对象 → 字符串由 jsons.encode 负责；不手拼 ✓）
+export func write_json(string name, any obj): bool {
+    string body = ""
+    try {
+        body = jsons.encode(obj)
+    } catch e {
+        return false
+    }
+    return write_text(name, body)
+}
+
+// 读 JSON：文件不在 / 坏 JSON ⇒ null（调用方回落默认 ✓，绝不抛）
+//   ★ 2026-12-29：坏文件先留一份 `<name>.corrupt` 副本再返回 null —— 下次保存会覆盖原文件，
+//     没有副本的话用户手改坏的那份配置/历史就永久丢了（副本只留最近一份，不无限增长）
+export func read_json(string name): any {
+    string body = read_text(name)
+    if body.trim() == "" { return null }
+    var d = null
+    try {
+        d = jsons.decode(body)
+    } catch e {
+        d = null
+    }
+    if d == null {
+        // decode 对坏 JSON 有的版本抛异常、有的直接回 null ⇒ 两种都算坏文件
+        try {
+            files.write(store_path(name) + ".corrupt", body)
+        } catch e2 {
+            print("[store] 保存坏文件副本失败：" + name + "\n")
+        }
+    }
+    return d
+}

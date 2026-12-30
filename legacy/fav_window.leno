@@ -1,0 +1,263 @@
+// fav_window.leno — MusicHub 的**收藏夹窗口**（非模态 ✓ 收藏/管理收藏的歌）
+//
+// 分层（★ 2026-12-28，见 docs/壳子化与源插件计划.md 阶段 2）：
+//   playlist_store.leno ← 收藏夹**本体**（纯逻辑：读写 favorites.json，可单测 ✓）
+//   fav_window.leno     ← **本文件**：窗口 + 表格 + 按钮；**不起任何线程** ✓
+//   musicdl_gui.leno    ← 只接线：开窗/置前 + 两个回调（播放 → dl_flow.play_table；
+//                          下载 → start_download）—— 与 dl_window 的"宿主持有入口"同款组织方式 ✓
+//
+// 播放口径：**双击 = 从这一首起播整张收藏表**（与搜索页双击同口径 ✓）——
+//   已下载的直接播、没下过的边下边播（dl_flow.play_table 全包 ✓）⇒ 收藏夹就是一份"歌单" ✓
+//   「播放勾选」= 只把勾选的几首灌进队列（顺序 = 勾选顺序 ✓）
+//
+// 窗口惯例（照 dl_window.leno 抄的 ✓）：非模态 createModelessDialog + dlg.run(registerOnly)、
+//   TitleBar.on_close 必须自己接、ESC/✕ 都走 close()（置 closing ⇒ 事件回调返回 false ⇒ 只销毁本窗口 ✓）
+import "SDL3" as SDL3
+import dirs
+import "./songrow.leno" as srow
+import "./playlist_store.leno" as favs
+import "./dl_engine.leno" as eng
+
+use SDL3.(Event, Renderer, Window, TitleBar, Table, Label, Button, Scancode)
+
+export struct FavWindow {
+    // ---- 运行状态 ----
+    bool open = false                // 窗口开着（宿主靠它防重复打开 ✓）
+    bool closing = false             // 窗口该收了（事件回调据此返回 false ✓）
+
+    // ---- 收藏条目：与表格行**一一对应**（右键/勾选按 source_row 取它 ✓）----
+    Array[srow.SongRow] items = []
+
+    // ---- 控件（build() 里赋值）----
+    Window dlg
+    Table table
+    Label stat
+
+    // ---- 宿主回调（接线在 musicdl_gui.open_favorites ✓）----
+    func(Array[Array[string]], int):void onPlay        // (整表或勾选行, 起始下标)
+    func(Array[Array[string]]):void onDownload         // 勾选的行 → 下载窗口
+
+    func set_on_play(func(Array[Array[string]], int):void cb) { onPlay = cb }
+    func set_on_download(func(Array[Array[string]]):void cb) { onDownload = cb }
+
+    // ---- 小工具 ----
+
+    // 菜单项图标（与主界面 micon 同一份口径 ✓）
+    func icon(string file): string {
+        return dirs.join(dirs.join(dirs.res_dir(), "images"), file)
+    }
+
+    // 展示行：第 0 列留给勾选框（check_col: 0 ✓）；「来源」走 eng.srcname（不认识的 id 原样显示 ✓）
+    func display_row(srow.SongRow t): Array[string] {
+        return ["", t.name, t.artist, t.album, t.ext, t.sizetext, eng.srcname(t.src)]
+    }
+
+    // 重读收藏 + 重灌表格（开窗 / 刷新 / 删除后都走这里 ✓）
+    func reload() {
+        items = favs.load()
+        Array[Array[string]] rows = []
+        for items to t {
+            rows.add(display_row(t))
+        }
+        table.set_rows(rows)
+        table.uncheck_all()
+        stat.set_text("共 " + _str(items.len()) + " 首（双击播放；勾选后可下载 / 删除）")
+    }
+
+    // 勾选的行 → wire 形态（按显示行 → source_row → items ✓ 排序/勾选不脱节 ✓）
+    func checked_rows(): Array[Array[string]] {
+        Array[Array[string]] out = []
+        Array[int] chk = table.get_checked_rows()
+        for chk to i {
+            int si = table.source_row(i)
+            if si >= 0 and si < items.len() {
+                out.add(srow.to_row(items[si]))
+            }
+        }
+        return out
+    }
+
+    // 显示行 → items 下标（表格可排序 ⇒ 必须过 source_row ✓）
+    func item_at(int display): int {
+        int si = table.source_row(display)
+        if si < 0 or si >= items.len() { return -1 }
+        return si
+    }
+
+    // ---- 动作 ----
+
+    // 从这一首起播**整张收藏表**（与搜索页双击同口径 ✓）
+    func play_at(int display) {
+        int si = item_at(display)
+        if si < 0 { return }
+        if onPlay != null {
+            Array[Array[string]] rows = []
+            for items to t {
+                rows.add(srow.to_row(t))
+            }
+            onPlay(rows, si)
+        }
+    }
+
+    func play_checked() {
+        Array[Array[string]] rows = checked_rows()
+        if rows.len() == 0 {
+            stat.set_text("先勾选要播放的歌曲")
+            return
+        }
+        if onPlay != null { onPlay(rows, 0) }
+    }
+
+    func download_checked() {
+        Array[Array[string]] rows = checked_rows()
+        if rows.len() == 0 {
+            stat.set_text("先勾选要下载的歌曲")
+            return
+        }
+        if onDownload != null {
+            onDownload(rows)
+            stat.set_text("已交给下载窗口（" + _str(rows.len()) + " 首）")
+        }
+    }
+
+    func delete_checked() {
+        Array[int] chk = table.get_checked_rows()
+        if chk.len() == 0 {
+            stat.set_text("先勾选要删除的收藏")
+            return
+        }
+        int n = 0
+        for chk to i {
+            int si = item_at(i)
+            if si >= 0 {
+                if favs.remove_row(items[si]) { n = n + 1 }
+            }
+        }
+        reload()
+        stat.set_text("已删除 " + _str(n) + " 首（只删收藏记录，**不动**本地文件）")
+        SDL3.markFrameRedraw()
+    }
+
+    // ---- 右键菜单（照 dl_window 的表格菜单惯例 ✓）----
+
+    func buildMenu(int row) {
+        table.clearContextItems()
+        if row >= 0 {
+            table.addContextItem({label: "播放（边下边播）", id: "play", image: icon("audition.png")})
+            table.addContextItem({label: "复制「歌名 - 歌手」", id: "copy", image: icon("copyname.png")})
+            table.addContextItem({label: "删除这一首", id: "del", image: icon("delete_file.png")})
+        }
+    }
+
+    func onMenu(int row, string id) {
+        int si = item_at(row)
+        if id == "play" {
+            play_at(row)
+            return
+        }
+        if id == "copy" {
+            if si >= 0 {
+                Array[string] r = srow.to_row(items[si])
+                SDL3.setClipboardText(eng.songlabel(r))
+                stat.set_text("已复制：" + eng.songlabel(r))
+            }
+            return
+        }
+        if id == "del" {
+            if si >= 0 {
+                string lbl = eng.songlabel(srow.to_row(items[si]))
+                if favs.remove_row(items[si]) {
+                    reload()
+                    stat.set_text("已删除：" + lbl)
+                }
+            }
+            SDL3.markFrameRedraw()
+            return
+        }
+    }
+
+    // ---- 窗口 ----
+
+    func build() {
+        int dw = 760
+        int dh = 460
+        int tbH = SDL3.DIALOG_TB_H
+        closing = false
+        // ★ 非模态对话框（照 dl_window.build ✓）：不 pushModal ⇒ 主窗口照样收事件；
+        //   createModelessDialog 不自动置前 ⇒ 自己补一个 raise()（否则像"没反应" ✗）
+        dlg = SDL3.createModelessDialog({title: "收藏夹", w: dw, h: tbH + dh})
+        dlg.raise()
+        TitleBar tb = SDL3.dialogTitleBar(dlg, "收藏夹")
+        var root = SDL3.createVBox({x: 0, y: 0, w: dw, h: dh, pad_x: 16, pad_y: 14, spacing: 8})
+        dlg.setRootAt(root, 0, tb.get_h())
+
+        // 列宽合计 720 ≤ 内容区实宽 728（= 760 − 32；预算口径照 dl_window 的注释 ✓）
+        table = SDL3.createTable({
+            headers: ["", "歌曲", "歌手", "专辑", "格式", "大小", "来源"],
+            col_widths: [36.0, 230.0, 120.0, 130.0, 56.0, 88.0, 60.0],
+            aligns: [1, 0, 0, 0, 1, 2, 1],
+            header_aligns: [1, 0, 0, 0, 1, 2, 1],
+            check_col: 0,
+            image_col: 1, image_size: 20, image_gap: 6,
+            image_path: icon("music.png"),          // 默认图标一次给 ⇒ 换数据不掉 ✓（照 search_page ✓）
+            sortable: true, zebra: true, item_h: 26, header_h: 28, font_size: 13,
+            multi_select: true,
+            empty_text: "还没有收藏 —— 在搜索结果里右键「加入收藏」"
+        })
+        // ★ 双击 = 播放（与搜索页同口径 ✓）
+        table.on_dbl_click(func(int row, int col) { play_at(row) })
+        table.on_context_will_open(func(int row) { buildMenu(row) })
+        table.on_context_select(func(int row, string id) { onMenu(row, id) })
+        table.get_context_menu().set_image_size(18)
+        table.get_context_menu().set_icon_follow_text(false)
+        root.add(table, {grow: 1, shrink: 1, align: 3})
+
+        stat = SDL3.dialogLabel("共 0 首", 12)
+        root.add(stat, {grow: 0, shrink: 0, align: 0})
+
+        Button playBtn = SDL3.createButton({w: 110, h: 32, text: "播放勾选", type: "primary", font_size: 13})
+        Button dlBtn = SDL3.createButton({w: 110, h: 32, text: "下载勾选", type: "dark", font_size: 13})
+        Button delBtn = SDL3.createButton({w: 100, h: 32, text: "删除勾选", type: "dark", font_size: 13})
+        Button refreshBtn = SDL3.createButton({w: 90, h: 32, text: "刷新", type: "dark", font_size: 13})
+        refreshBtn.set_tip("重读收藏文件（在别处加了收藏也能看到最新 ✓）")
+        Button closeBtn = SDL3.createButton({w: 90, h: 32, text: "关闭", type: "dark", font_size: 13})
+        root.add(SDL3.dialogButtonRow([playBtn, dlBtn, delBtn, refreshBtn, closeBtn], 10), {grow: 0, shrink: 0, align: 3})
+
+        playBtn.on_click(func() { play_checked(); SDL3.markFrameRedraw() })
+        dlBtn.on_click(func() { download_checked(); SDL3.markFrameRedraw() })
+        delBtn.on_click(func() { delete_checked() })
+        refreshBtn.on_click(func() { reload(); SDL3.markFrameRedraw() })
+        closeBtn.on_click(func() { close() })
+        // 标题栏 ✕ 必须自己接（TitleBar 只置 closeRequested ✓ 照 dl_window ✓）
+        tb.on_close(func() { close() })
+
+        // ★ dlg.run（不是 runModal）：只 registerOnly ⇒ 立即返回、不阻塞 ✓
+        //   回调返回 false ⇒ 主循环只销毁**这一个**窗口 ✓（照 dl_window ✓）
+        dlg.run(
+            func(Event ev): bool {
+                if ev.isQuit() { return false }
+                if ev.isWindowClose() { close(); return false }
+                if ev.isKeyDown() and ev.scancode() == Scancode.ESCAPE { close(); return false }
+                if closing { return false }
+                return true
+            },
+            func(Renderer r) { SDL3.dialogFramePaint(r, dw, tbH + dh) }
+        )
+        // ⚠ open 放在控件都建好、reload 之后：它是窗口"活着"的总开关（照 dl_window ✓）
+        reload()
+        open = true
+        SDL3.markFrameRedraw()
+    }
+
+    // 把窗口提到前台（已开着再点一次入口就靠它 ✓ 照 dl_window.bringToFront ✓）
+    func bringToFront() {
+        if dlg.ok { dlg.raise() }
+    }
+
+    // 关闭（本窗口不起线程 ⇒ 只置状态，事件回调返回 false 让主循环销毁 ✓）
+    func close() {
+        closing = true
+        open = false
+        SDL3.markFrameRedraw()
+    }
+}

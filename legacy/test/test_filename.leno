@@ -1,0 +1,71 @@
+// test_filename.leno — 文件名消毒回归（纯逻辑，不联网、不写盘）
+//
+// 覆盖 2026-12-29 加固的六类边界：非法字符 / 控制字符 / 尾部点与空白 /
+// 长度上限 / Windows 保留设备名 / 空与 "." ".."。
+import strings
+import "../kuwo_core.leno" as kuwo
+
+main() {
+    print("=== 文件名消毒 ===")
+
+    // ① 原有行为：Windows 非法字符 → "_"
+    assert_eq(kuwo.sanitizefilename("a/b\\c:d*e?f\"g<h>i|j"), "a_b_c_d_e_f_g_h_i_j")
+    assert_eq(kuwo.sanitizefilename("晴天 - 周杰伦"), "晴天 - 周杰伦")
+    assert_eq(kuwo.sanitizefilename("a.b"), "a.b")
+
+    // ② 控制字符（换行 / NUL / DEL）不能带进文件名
+    string ctl = "a" + strings.from_bytes([10]) + "b" + strings.from_bytes([0]) + "c" + strings.from_bytes([127]) + "d"
+    assert_eq(kuwo.sanitizefilename(ctl), "a_b_c_d")
+
+    // ③ 首尾空白 + 尾部点（Windows 会静默吃掉尾点，导致写名与实名不一致）
+    assert_eq(kuwo.sanitizefilename("  hello...  "), "hello")
+    assert_eq(kuwo.sanitizefilename("歌名. . ."), "歌名")
+
+    // ④ 长度上限：字节数 ≤ 120，且不切坏 UTF-8（按字符边界截）
+    string long_ascii = ""
+    int i = 0
+    while i < 300 {
+        long_ascii = long_ascii + "a"
+        i = i + 1
+    }
+    string cut = kuwo.sanitizefilename(long_ascii)
+    assert_eq(cut.len(), 120)
+    assert_eq(cut.byte_len(), 120)
+
+    string long_cn = ""
+    i = 0
+    while i < 80 {
+        long_cn = long_cn + "歌"
+        i = i + 1
+    }
+    string cutcn = kuwo.sanitizefilename(long_cn)
+    assert_eq(cutcn.byte_len() <= 120, true)
+    assert_eq(cutcn.len(), 40)                     // 每字 3 字节 ⇒ 40 字 = 120 字节
+
+    // ⑤ Windows 保留设备名（带扩展名也非法）
+    assert_eq(kuwo.sanitizefilename("CON"), "_CON")
+    assert_eq(kuwo.sanitizefilename("nul.txt"), "_nul.txt")
+    assert_eq(kuwo.sanitizefilename("Com7"), "_Com7")
+    assert_eq(kuwo.sanitizefilename("LPT1.mp3"), "_LPT1.mp3")
+    assert_eq(kuwo.sanitizefilename("console"), "console")   // 只是前缀相同，不是保留名
+
+    // ⑥ 空 / "." / ".." → untitled
+    assert_eq(kuwo.sanitizefilename(""), "untitled")
+    assert_eq(kuwo.sanitizefilename("   "), "untitled")
+    assert_eq(kuwo.sanitizefilename(".."), "untitled")
+    assert_eq(kuwo.sanitizefilename("."), "untitled")
+
+    // ⑦ 截断后再出现的尾点也要去掉
+    string dots = ""
+    i = 0
+    while i < 118 {
+        dots = dots + "a"
+        i = i + 1
+    }
+    dots = dots + "..."
+    string dcut = kuwo.sanitizefilename(dots)
+    assert_eq(dcut.len(), 118)
+    assert_eq(dcut.ends_with("."), false)
+
+    print("test_filename passed")
+}

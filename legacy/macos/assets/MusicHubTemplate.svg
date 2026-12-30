@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- 菜单栏模板剪影：与 MusicHubMark.svg 同一母题（音符轮毂 + 声波） -->
+  <g fill="#000000" stroke="none">
+    <rect x="468" y="300" width="44" height="404" rx="22"/>
+    <path d="M512 300 C 626 312 700 384 696 488 C 660 436 592 412 512 420 Z"/>
+    <circle cx="414" cy="700" r="82" fill="none" stroke="#000000" stroke-width="44"/>
+    <circle cx="414" cy="700" r="32"/>
+    <path d="M 555 751 A 150 150 0 0 1 273 751" fill="none" stroke="#000000" stroke-width="36" stroke-linecap="round"/>
+    <path d="M 611 772 A 210 210 0 0 1 217 772" fill="none" stroke="#000000" stroke-width="36" stroke-linecap="round"/>
+  </g>
+</svg>

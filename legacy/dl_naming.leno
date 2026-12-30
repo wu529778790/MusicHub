@@ -1,0 +1,41 @@
+// dl_naming.leno — 落盘命名与「歌曲行 → 基名」（纯逻辑，不 import SDL3 ⇒ 可离线测）
+//
+// 背景（架构修复 2026-12-29）：原先命名规则 + 模块级 NAME_ORDER 与下载/网络/歌词全挤在
+// dl_engine.leno（1086 行）。这里先拧出纯命名这一层：
+//   · 文件名顺序（设置项 nameorder）与 name_base / label_base / base_of 只此一份
+//   · 仍保留模块级 NAME_ORDER：下载线程拿不到设置对象，启动/保存时 set 一次（原口径）
+// dl_engine 保留同名 export 包装 ⇒ 既有调用方（GUI / 测试）零改动。
+import "./kuwo_core.leno" as kuwo
+import "./songrow.leno" as srow
+
+// 落盘文件名顺序（设置项 nameorder ✓）
+//   "name_artist"（默认，历史口径：歌名 - 歌手）/ "artist_name"（歌手 - 歌名）
+export var NAME_ORDER = "name_artist"
+
+export func set_name_order(string v) {
+    if v == "artist_name" { NAME_ORDER = "artist_name" } else { NAME_ORDER = "name_artist" }
+}
+
+// 基名（**未消毒**）：按当前顺序拼；歌手为空也保留 " - "（原口径 ✓）
+export func name_base(string name, string artist): string {
+    if NAME_ORDER == "artist_name" { return artist + " - " + name }
+    return name + " - " + artist
+}
+
+// 历史 label（"歌名 - 歌手"，见 songlabel）→ **指定顺序**的消毒基名（批量改名用 ✓）
+//   ⚠ 拆 label 用**第一个** " - "：歌手名里几乎不会有它，而歌名里的更少见（拆错也只影响那一首）
+export func label_base(string label, string order): string {
+    int k = label.find(" - ")
+    if k < 0 { return kuwo.sanitizefilename(label) }
+    string n = label.slice(0, k - 1)
+    string a = label.slice(k + 3, label.len() - 1)
+    if order == "artist_name" { return kuwo.sanitizefilename(a + " - " + n) }
+    return kuwo.sanitizefilename(n + " - " + a)
+}
+
+// 歌曲行 → **消毒基名**（落盘音频与歌词共用的那个名字：sanitizefilename("歌名 - 歌手")）
+//   为什么单独暴露它：播放队列要拿它去**认领**已经下好的本地文件与同名 .lrc（见 local_library.resolve_locals ✓）
+export func base_of(Array[string] row): string {
+    if not srow.has_field(row, srow.F_ARTIST) { return "" }   // 段数不够 ⇒ 整条空串
+    return kuwo.sanitizefilename(name_base(srow.rowname(row), srow.rowartist(row)))
+}

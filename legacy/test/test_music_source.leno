@@ -1,0 +1,67 @@
+// test_music_source.leno — **音源注册表**回归（纯逻辑、无网络、无 SDL3 ⇒ 离线可跑 ✓）
+//
+// 重点不是网络行为（那要真联网），而是**契约**：
+//   ① 注册表五个内置源、id 唯一、顺序与原 dl_engine.sources() 一致（GUI 勾选顺序不许变 ✓）
+//   ② 展示表与原字面量逐格一致（改名/改开关 = UI 回归 ✗）
+//   ③ by_id 的向后兼容回退（老行没写源 ⇒ 当 kuwo ✓）
+//   ④ 能力位口径（探测例外与慢站超时是实测沉淀，见 music_source 文件头 ✓）
+// 跑：build\leno.exe test\test_music_source.leno
+import "../music_source.leno" as msrc
+
+main() {
+    print("=== 音源注册表 ===")
+
+    // ① 注册表：五个内置源、顺序不变、id 唯一
+    Array[msrc.MusicSource] srcs = msrc.all()
+    assert_eq(srcs.len(), 5)
+    assert_eq(srcs[0].id, "kuwo")
+    assert_eq(srcs[1].id, "netease")
+    assert_eq(srcs[2].id, "kugou")
+    assert_eq(srcs[3].id, "qq")
+    assert_eq(srcs[4].id, "yinyueku")
+
+    // ② 展示表：与原 dl_engine.sources() 字面量逐格一致（含 migu 占位行 ✓）
+    Array[Array[string]] tbl = msrc.source_table()
+    assert_eq(tbl.len(), 6)
+    assert_eq(tbl[0][0], "kuwo")
+    assert_eq(tbl[0][1], "酷我")
+    assert_eq(tbl[0][2], "1")
+    assert_eq(tbl[0][3], "官方 mobi.s 取链（DES 加密）+ 第三方兜底")
+    assert_eq(tbl[1][0], "netease")
+    assert_eq(tbl[3][0], "qq")
+    assert_eq(tbl[4][0], "yinyueku")
+    assert_eq(tbl[5][0], "migu")
+    assert_eq(tbl[5][1], "咪咕")
+    assert_eq(tbl[5][2], "0")
+    assert_eq(tbl[5][3], "待移植")
+
+    // ③ by_id：认识的 id 原样回；不认识/空串 ⇒ 当 kuwo（与 eng.srcid 同口径 ✓ 向后兼容）
+    assert_eq(msrc.by_id("netease").id, "netease")
+    assert_eq(msrc.by_id("yinyueku").id, "yinyueku")
+    assert_eq(msrc.by_id("").id, "kuwo")
+    assert_eq(msrc.by_id("nope").id, "kuwo")
+
+    // ④ 能力位：探测例外与超时口径（原 dl_engine 各分支的实测值 ✓）
+    assert_eq(msrc.by_id("kuwo").can_probe, false)
+    assert_eq(msrc.by_id("netease").can_probe, true)
+    assert_eq(msrc.by_id("netease").probe_always, true)      // 未登录只有 320k ⇒ 必探第三方升无损 ✓
+    assert_eq(msrc.by_id("kugou").probe_always, false)
+    assert_eq(msrc.by_id("qq").probe_always, false)
+    assert_eq(msrc.by_id("yinyueku").search_timeout_ms, 35000)   // 慢站：20s 会整批截断成 0 条 ✓
+    assert_eq(msrc.by_id("yinyueku").probe_timeout_ms, 25000)
+    assert_eq(msrc.by_id("kuwo").search_timeout_ms, 20000)
+    assert_eq(msrc.by_id("netease").probe_timeout_ms, 6000)
+
+    // ⑤ 展示字段非空（名字/说明要进 UI ✓）+ enabled 与展示表一致
+    for srcs to s {
+        assert_eq(s.name == "", false)
+        assert_eq(s.desc == "", false)
+    }
+    for tbl to t {
+        if t[2] == "1" {
+            assert_eq(msrc.by_id(t[0]).id, t[0])     // 展示表里启用的源必须真的在注册表里 ✓
+        }
+    }
+
+    print("OK")
+}

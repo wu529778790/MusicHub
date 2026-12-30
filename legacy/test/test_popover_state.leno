@@ -1,0 +1,39 @@
+// test_popover_state.leno — 播放条两浮层状态机（纯逻辑，不 import SDL3）
+// 跑（仓库根目录）：<发行包>\leno.exe test\test_popover_state.leno
+import "../popover_state.leno" as ps
+
+main() {
+    print("=== 浮层状态机 ===")
+    var st = new ps.PopoverState()
+    assert_eq(st.height(92.0, 154.0, 248.0), 92.0)
+
+    // 列表 ↔ 歌词互斥
+    st.toggle_list()
+    assert_eq(st.wantList, true)
+    assert_eq(st.wantLrc, false)
+    st.toggle_lrc()
+    assert_eq(st.wantList, false)
+    assert_eq(st.wantLrc, true)
+    st.toggle_list()
+    assert_eq(st.wantList, true)
+    assert_eq(st.wantLrc, false)
+    st.close_all()
+    assert_eq(st.wantList, false)
+    assert_eq(st.wantLrc, false)
+
+    // 再点一次自身 = 收起
+    st.toggle_list()
+    st.toggle_list()
+    assert_eq(st.wantList, false)
+
+    // 高度：列表优先于歌词（apply_pop 的落地顺序一致）
+    var h = new ps.PopoverState()
+    h.openLrc = true
+    assert_eq(h.height(92.0, 154.0, 248.0), 344.0)
+    h.openList = true
+    assert_eq(h.height(92.0, 154.0, 248.0), 250.0)
+    h.openList = false
+    assert_eq(h.height(92.0, 154.0, 248.0), 344.0)
+
+    print("test_popover_state passed")
+}

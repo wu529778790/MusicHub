@@ -1,0 +1,66 @@
+/// 内容启发式 —— 旧版 dl_engine.leno 踩坑沉淀的纯函数。
+///
+/// 试听片段判据：付费曲的第三方直链有时是 30 秒试听片段，但它**有直链、也有体积**，
+/// 只按"有没有体积"过滤会把它当正常歌留下。判据 = 声明时长 vs 实际字节数的比值
+/// 明显偏低：lossy < 5.5 KB/s（≈44kbps，正常音乐最低 48~64kbps）、
+/// 无损 < 20 KB/s（≈160kbps）。时长 < 60s 不判（真短歌/间奏）、体积未知不判
+/// （宁可不杀，也不误伤）。
+library;
+
+import 'song.dart';
+
+const int _minBpsLossy = 5500;
+const int _minBpsLossless = 20000;
+
+bool _isLosslessExt(String ext) {
+  switch (ext.toLowerCase()) {
+    case 'flac':
+    case 'wav':
+    case 'ape':
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isTrialClip({
+  required int durationSeconds,
+  required int bytes,
+  required String ext,
+}) {
+  if (durationSeconds < 60 || bytes <= 0) return false;
+  final minBps = _isLosslessExt(ext) ? _minBpsLossless : _minBpsLossy;
+  return bytes < durationSeconds * minBps;
+}
+
+/// 时长字段可能是 "03:45" 或秒数；解析失败返回 0（不判）。
+int parseDurationSeconds(String duration) {
+  final t = duration.trim();
+  if (t.isEmpty) return 0;
+  final onlyDigits = int.tryParse(t);
+  if (onlyDigits != null) return onlyDigits;
+  final parts = t.split(':');
+  if (parts.isEmpty || parts.length > 3) return 0;
+  var seconds = 0;
+  for (final p in parts) {
+    final v = int.tryParse(p.trim());
+    if (v == null) return 0;
+    seconds = seconds * 60 + v;
+  }
+  return seconds;
+}
+
+/// 收尾：没有体积（= 拿不到直链）与试听片段的行不入表。
+List<Song> keepDownloadable(Iterable<Song> rows) {
+  return rows.where((r) {
+    if (!r.hasSize) return false;
+    if (isTrialClip(
+      durationSeconds: parseDurationSeconds(r.duration),
+      bytes: r.bytes,
+      ext: r.ext,
+    )) {
+      return false;
+    }
+    return true;
+  }).toList();
+}
