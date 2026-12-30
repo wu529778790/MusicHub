@@ -66,39 +66,39 @@ class DownloadManager extends ChangeNotifier {
       ..total = song.hasSize ? song.bytes : null;
     notifyListeners();
     try {
+      // 行内 URL 是搜索/探测时抓的，各源直链都有时效；挂久了会过期。
+      // 第一段用行内 URL，失败（非取消）自动换新鲜直链重试一次，免去手动重搜。
       var url = song.url;
-      if (url.isEmpty) {
-        final src = sourceById(song.src);
-        if (src == null) {
-          throw Exception('未知音源：${song.src}');
+      var fromRow = url.isNotEmpty;
+      for (var attempt = 0;; attempt++) {
+        if (url.isEmpty) {
+          url = await _directOf(song);
+          if (!httpUrlOk(url)) {
+            throw Exception('拿不到直链（付费或已失效）');
+          }
         }
-        url = await src.direct(session, song.id);
+        try {
+          await _downloadTo(job, song, url);
+          break;
+        } catch (e) {
+          if (attempt == 0 && fromRow && e is! DownloadCancelled) {
+            // 换直链重试：旧半成品来自失效链接，续传会拼出脏数据，删掉重来。
+            fromRow = false;
+            url = '';
+            job
+              ..received = 0
+              ..total = song.hasSize ? song.bytes : null;
+            final partial = File(job.filePath);
+            if (job.filePath.isNotEmpty && await partial.exists()) {
+              await partial.delete();
+            }
+            continue;
+          }
+          rethrow;
+        }
       }
-      if (!httpUrlOk(url)) {
-        throw Exception('拿不到直链（付费或已失效）');
-      }
-      final dir = outDir ?? await _ensureOutDir();
-      final ext = song.ext.isEmpty ? extFromUrl(url) : song.ext;
-      final base = songBaseName(song);
-      final path = '$dir${Platform.pathSeparator}$base.$ext';
-      // 先登记落盘路径再开下：播放器靠它找到「边下边播」的半成品文件。
-      job.filePath = path;
-      final token = CancelToken();
-      job._token = token;
-      final file = await _downloader.download(
-        url,
-        path,
-        cancel: token,
-        onProgress: (p) {
-          job
-            ..received = p.received
-            ..total = p.total ?? job.total;
-          notifyListeners();
-        },
-      );
       job
         ..state = JobState.done
-        ..filePath = file.path
         .._token = null;
     } catch (e) {
       job
@@ -107,6 +107,41 @@ class DownloadManager extends ChangeNotifier {
         ..error = e is DownloadCancelled ? '已取消' : _errMsg(e);
     }
     notifyListeners();
+  }
+
+  /// 测试注入：绕过注册表现取直链（离线假源场景）。
+  Future<String> Function(Song song)? directResolver;
+
+  Future<String> _directOf(Song song) async {
+    if (directResolver != null) return directResolver!(song);
+    final src = sourceById(song.src);
+    if (src == null) {
+      throw Exception('未知音源：${song.src}');
+    }
+    return src.direct(session, song.id);
+  }
+
+  Future<void> _downloadTo(DownloadJob job, Song song, String url) async {
+    final dir = outDir ?? await _ensureOutDir();
+    final ext = song.ext.isEmpty ? extFromUrl(url) : song.ext;
+    final base = songBaseName(song);
+    final path = '$dir${Platform.pathSeparator}$base.$ext';
+    // 先登记落盘路径再开下：播放器靠它找到「边下边播」的半成品文件。
+    job.filePath = path;
+    final token = CancelToken();
+    job._token = token;
+    final file = await _downloader.download(
+      url,
+      path,
+      cancel: token,
+      onProgress: (p) {
+        job
+          ..received = p.received
+          ..total = p.total ?? job.total;
+        notifyListeners();
+      },
+    );
+    job.filePath = file.path;
   }
 
   void cancel(Song song) => _jobs[keyOf(song)]?._token?.cancel();
