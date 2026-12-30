@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MusicHub UI 原型</title>
+<style>
+  /* ===== 设计令牌：与 lib/ui/theme.dart 同源（汽水音乐式中性深灰）===== */
+  :root {
+    --bg: #242426; --bg-alt: #2C2C2E; --bg-card: #2E2E30; --bg-input: #38383A;
+    --bg-hover: #3A3A3C; --bg-sel: #444447; --bg-raised: #343436;
+    --txt: #F5F5F7; --txt-dim: #98989D; --txt-header: #C7C7CC;
+    --border: #3A3A3C; --sep: #353538; --danger: #FF453A;
+    --bar-track: #3A3A3C; --bar-fill: #F5F5F7;
+    --r-s: 8px; --r-m: 12px; --r-l: 16px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    background: #0e0e10; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; align-items: center; justify-content: center; color: var(--txt);
+  }
+  .hint { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); color: #66686d; font-size: 12px; letter-spacing: 1px; }
+
+  /* ===== 手机壳 ===== */
+  .phone {
+    width: 400px; height: 840px; max-height: 94vh; background: var(--bg);
+    border-radius: 40px; border: 1px solid #000; overflow: hidden; position: relative;
+    box-shadow: 0 30px 80px rgba(0,0,0,.7);
+  }
+  .statusbar { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; font-size: 13px; font-weight: 600; color: var(--txt); background: transparent; position: absolute; top:0; left:0; right:0; z-index: 40; pointer-events:none; }
+  .screen { position: absolute; inset: 0; padding-top: 40px; display: none; flex-direction: column; background: var(--bg); }
+  .screen.active { display: flex; }
+
+  /* ===== 通用 ===== */
+  button { background: none; border: none; color: inherit; font: inherit; cursor: pointer; }
+  .icon { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; }
+  .icon svg { width: 22px; height: 22px; fill: currentColor; }
+  .muted { color: var(--txt-dim); }
+  .cap { font-size: 11px; }
+
+  /* ===== 搜索页 ===== */
+  .search-head { padding: 8px 16px 4px; }
+  .search-bar {
+    display: flex; align-items: center; gap: 10px; background: var(--bg-input);
+    border-radius: 24px; padding: 10px 16px;
+  }
+  .search-bar svg { width: 18px; height: 18px; fill: var(--txt-dim); flex: none; }
+  .search-bar input { background: none; border: none; outline: none; color: var(--txt); font-size: 15px; width: 100%; }
+  .search-bar input::placeholder { color: var(--txt-dim); }
+
+  .chips { display: flex; gap: 8px; padding: 12px 16px; overflow-x: auto; }
+  .chip {
+    padding: 6px 14px; border-radius: 16px; font-size: 13px; color: var(--txt-dim);
+    background: var(--bg-alt); border: 1px solid transparent; flex: none;
+  }
+  .chip.on { background: var(--txt); color: #1C1C1E; font-weight: 600; }
+
+  .results { flex: 1; overflow-y: auto; padding-bottom: 150px; }
+  .group-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 8px; position: sticky; top: 0; background: linear-gradient(var(--bg) 85%, transparent); z-index: 5;
+  }
+  .group-head .name { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .group-head .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--txt-dim); }
+  .group-head .meta { font-size: 11px; color: var(--txt-dim); }
+  .group-head .toggle { color: var(--txt-dim); font-size: 12px; }
+
+  .song { display: flex; align-items: center; gap: 12px; padding: 9px 16px; }
+  .song:active { background: var(--bg-hover); }
+  .cover {
+    width: 46px; height: 46px; border-radius: var(--r-s); flex: none;
+    display: flex; align-items: center; justify-content: center; font-size: 20px;
+  }
+  .song .info { flex: 1; min-width: 0; }
+  .song .t { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song .t .ar { color: var(--txt-dim); font-size: 13px; }
+  .song .m { font-size: 11px; color: var(--txt-dim); margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+  .badge { font-size: 9px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--txt-dim); letter-spacing: .5px; }
+  .badge.lossless { color: var(--txt); border-color: var(--txt-dim); }
+  .song .acts { display: flex; align-items: center; gap: 4px; flex: none; }
+  .song .acts .icon { color: var(--txt-dim); padding: 6px; }
+  .song .acts .icon.play { color: var(--txt); }
+  .prog { height: 2px; background: var(--bar-track); margin: 0 16px 6px 74px; border-radius: 2px; overflow: hidden; }
+  .prog i { display: block; height: 100%; background: var(--bar-fill); }
+  .downloading .acts .icon.dl { color: var(--txt); }
+  .failed .m { color: var(--danger); }
+
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--txt-dim); }
+  .empty .big { font-size: 44px; opacity: .5; }
+  .empty .rec { font-size: 13px; }
+  .hot { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 32px; justify-content: center; }
+  .hot span { font-size: 13px; color: var(--txt-header); background: var(--bg-card); padding: 6px 14px; border-radius: 16px; }
+
+  /* ===== 底部迷你播放条 ===== */
+  .mini {
+    position: absolute; left: 10px; right: 10px; bottom: 76px; z-index: 30;
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-m);
+    padding: 10px 12px; display: flex; align-items: center; gap: 12px; cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  }
+  .mini .cover { width: 40px; height: 40px; }
+  .mini .info { flex: 1; min-width: 0; }
+  .mini .info .t { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .info .m { font-size: 11px; color: var(--txt-dim); margin-top: 2px; }
+  .mini .pbar { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 2px; background: var(--bar-track); border-radius: 2px; }
+  .mini .pbar i { display: block; height: 100%; width: 34%; background: var(--bar-fill); border-radius: 2px; }
+  .mini .icon { color: var(--txt); }
+
+  /* ===== 底部导航 ===== */
+  .tabbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 72px; z-index: 25;
+    background: var(--bg-alt); border-top: 1px solid var(--sep);
+    display: flex; padding-bottom: 10px;
+  }
+  .tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt-dim); font-size: 10.5px; }
+  .tab.on { color: var(--txt); }
+  .tab .icon svg { width: 24px; height: 24px; }
+  .tab .n { position: relative; }
+  .tab .n::after { content: "2"; position: absolute; top: -4px; right: -10px; background: var(--txt); color: #1C1C1E; font-size: 9px; font-weight: 700; min-width: 15px; height: 15px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+
+  /* ===== 播放页 ===== */
+  .player { position: absolute; inset: 0; z-index: 60; background: var(--bg); display: none; flex-direction: column; padding-top: 40px; }
+  .player.open { display: flex; }
+  .player-head { display: flex; align-items: center; padding: 8px 16px; }
+  .player-head .icon { color: var(--txt); }
+  .player-head .ttl { flex: 1; text-align: center; font-size: 11px; color: var(--txt-dim); }
+  .art {
+    margin: 18px auto 0; width: 300px; height: 300px; border-radius: var(--r-l);
+    box-shadow: 0 20px 60px rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; font-size: 90px;
+    transition: transform .3s;
+  }
+  .player.paused .art { transform: scale(.92); filter: brightness(.8); }
+  .p-meta { text-align: center; margin-top: 24px; }
+  .p-meta .t { font-size: 19px; font-weight: 700; }
+  .p-meta .ar { font-size: 13px; color: var(--txt-dim); margin-top: 5px; }
+  .lyric {
+    flex: 1; overflow: hidden; margin-top: 16px; position: relative; mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+  }
+  .lyric .line { text-align: center; font-size: 14px; color: var(--txt-dim); padding: 7px 32px; transition: all .3s; }
+  .lyric .line.cur { color: var(--txt); font-weight: 700; font-size: 15.5px; }
+  .p-seek { padding: 0 28px; }
+  .track { height: 4px; background: var(--bar-track); border-radius: 4px; position: relative; }
+  .track .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 34%; background: var(--bar-fill); border-radius: 4px; }
+  .track .knob { position: absolute; left: 34%; top: 50%; transform: translate(-50%,-50%); width: 12px; height: 12px; border-radius: 50%; background: var(--txt); }
+  .times { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--txt-dim); margin-top: 6px; }
+  .p-ctrls { display: flex; align-items: center; justify-content: space-between; padding: 20px 34px 8px; }
+  .p-ctrls .side { color: var(--txt-dim); }
+  .p-main { display: flex; align-items: center; gap: 34px; }
+  .btn-play {
+    width: 68px; height: 68px; border-radius: 50%; background: var(--txt); color: #1C1C1E;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .btn-play svg { width: 30px; height: 30px; fill: currentColor; }
+  .p-sub { display: flex; justify-content: space-around; padding: 10px 40px 26px; color: var(--txt-dim); }
+  .p-sub .icon { flex-direction: column; gap: 4px; font-size: 10px; display: flex; align-items: center; }
+  .p-sub .icon.on { color: var(--txt); }
+
+  /* ===== 队列弹层 ===== */
+  .sheet-mask { position: absolute; inset: 0; z-index: 70; background: rgba(0,0,0,.5); display: none; }
+  .sheet-mask.open { display: block; }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 71; background: var(--bg-alt);
+    border-radius: var(--r-l) var(--r-l) 0 0; max-height: 62%; display: none; flex-direction: column; padding: 14px 0 10px;
+  }
+  .sheet.open { display: flex; }
+  .sheet .grip { width: 36px; height: 4px; border-radius: 2px; background: var(--border); margin: 0 auto 12px; }
+  .sheet .hd { display: flex; align-items: center; justify-content: space-between; padding: 0 20px 10px; }
+  .sheet .hd .t { font-size: 15px; font-weight: 700; }
+  .sheet .hd .s { font-size: 11px; color: var(--txt-dim); margin-left: 8px; font-weight: 400; }
+  .sheet .list { overflow-y: auto; }
+  .qrow { display: flex; align-items: center; gap: 12px; padding: 9px 20px; }
+  .qrow .n { width: 18px; font-size: 12px; color: var(--txt-dim); text-align: center; }
+  .qrow .info { flex: 1; min-width: 0; }
+  .qrow .t { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qrow .m { font-size: 11px; color: var(--txt-dim); margin-top: 2px; }
+  .qrow.cur .t { color: var(--txt); font-weight: 700; }
+  .qrow.cur .n { color: var(--txt); }
+
+  /* ===== 收藏页 / 下载页 / 设置页 ===== */
+  .page-head { padding: 10px 20px 6px; font-size: 24px; font-weight: 800; }
+  .page-sub { padding: 0 20px 12px; font-size: 12px; color: var(--txt-dim); }
+  .dl-card { margin: 0 16px 10px; background: var(--bg-card); border-radius: var(--r-m); padding: 12px 14px; }
+  .dl-card .row { display: flex; align-items: center; gap: 10px; }
+  .dl-card .info { flex: 1; min-width: 0; }
+  .dl-card .t { font-size: 14px; }
+  .dl-card .m { font-size: 11px; color: var(--txt-dim); margin-top: 2px; }
+  .dl-card .prog { margin: 10px 0 0; }
+  .sec-title { padding: 16px 20px 8px; font-size: 13px; font-weight: 700; color: var(--txt-header); }
+  .set-row { display: flex; align-items: center; padding: 15px 20px; border-bottom: 1px solid var(--sep); }
+  .set-row .info { flex: 1; }
+  .set-row .t { font-size: 14.5px; }
+  .set-row .m { font-size: 11.5px; color: var(--txt-dim); margin-top: 3px; }
+  .set-row .v { font-size: 13px; color: var(--txt-dim); display: flex; align-items: center; gap: 6px; }
+  .switch { width: 44px; height: 26px; border-radius: 13px; background: var(--bg-input); position: relative; flex: none; }
+  .switch.on { background: var(--txt); }
+  .switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: all .2s; }
+  .switch.on i { left: 21px; background: #1C1C1E; }
+  .swiperx { width: 44px; height: 26px; border-radius: 13px; background: var(--bg-input); position: relative; flex: none; }
+  .swiperx i { position: absolute; top: 3px; left: 21px; width: 20px; height: 20px; border-radius: 50%; background: #88888d; }
+
+  /* 封面色（占位：封面/Cover Art 之后接真实图或占位渐变） */
+  .c1 { background: linear-gradient(135deg,#3d3d45,#23232a); color:#55565e; }
+  .c2 { background: linear-gradient(135deg,#4a4340,#26221f); color:#6e625a; }
+  .c3 { background: linear-gradient(135deg,#39424a,#1f2429); color:#5a6a76; }
+  .c4 { background: linear-gradient(135deg,#443a4a,#241f28); color:#7a6580; }
+</style>
+</head>
+<body>
+<div class="hint">MusicHub · 可点击原型 · 点击歌行播放 / 底部迷你条进播放页 / ☰ 打开队列 / 底部 Tab 切页</div>
+
+<div class="phone" id="app">
+  <div class="statusbar"><span>21:36</span><span>▸▸▸ ⌁ ▮</span></div>
+
+  <!-- ============ 屏 1：搜索页 ============ -->
+  <div class="screen active" id="sc-search">
+    <div class="search-head">
+      <div class="search-bar">
+        <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
+        <input placeholder="搜索歌名、歌手、专辑" value="晴天 周杰伦">
+      </div>
+    </div>
+    <div class="chips">
+      <button class="chip on">全部</button>
+      <button class="chip">酷狗</button>
+      <button class="chip">酷我</button>
+      <button class="chip">网易</button>
+      <button class="chip">QQ</button>
+    </div>
+
+    <div class="results" id="results">
+      <div class="group-head">
+        <span class="name"><span class="dot"></span>酷狗 <span class="meta">28 首 · 已探测 12</span></span>
+        <button class="toggle">收起 ▲</button>
+      </div>
+      <div class="song" data-play>
+        <div class="cover c1">♫</div>
+        <div class="info">
+          <div class="t">晴天 <span class="ar">- 周杰伦</span></div>
+          <div class="m"><span class="badge lossless">FLAC</span> 42.8MB · 320kbps 可用</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl" title="下载"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play" title="播放"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+      <div class="song" data-play>
+        <div class="cover c2">♫</div>
+        <div class="info">
+          <div class="t">晴天 (Live) <span class="ar">- 周杰伦</span></div>
+          <div class="m"><span class="badge">MP3</span> 8.1MB</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+      <div class="song downloading" data-play>
+        <div class="cover c3">♫</div>
+        <div class="info">
+          <div class="t">七里香 <span class="ar">- 周杰伦</span></div>
+          <div class="m">下载中 38% · 4.5MB/s</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl" title="取消"><svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+      <div class="prog"><i style="width:38%"></i></div>
+      <div class="song failed">
+        <div class="cover c4">♫</div>
+        <div class="info">
+          <div class="t">最伟大的作品 <span class="ar">- 周杰伦</span></div>
+          <div class="m">付费曲 · 无可用直链</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl muted" style="opacity:.35"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play muted" style="opacity:.35"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+
+      <div class="group-head">
+        <span class="name"><span class="dot"></span>酷我 <span class="meta">31 首 · 已探测 9</span></span>
+        <button class="toggle">收起 ▲</button>
+      </div>
+      <div class="song" data-play>
+        <div class="cover c3">♫</div>
+        <div class="info">
+          <div class="t">晴天 <span class="ar">- 周杰伦</span></div>
+          <div class="m"><span class="badge lossless">FLAC</span> 52.8MB</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+      <div class="song" data-play>
+        <div class="cover c1">♫</div>
+        <div class="info">
+          <div class="t">晴天 <span class="ar">- 周杰伦 · 2004·叶惠美</span></div>
+          <div class="m"><span class="badge">MP3</span> 6.4MB</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+
+      <div class="group-head">
+        <span class="name"><span class="dot"></span>网易 <span class="meta">19 首 · 探测中 5/19</span></span>
+        <button class="toggle">收起 ▲</button>
+      </div>
+      <div class="song" data-play>
+        <div class="cover c2">♫</div>
+        <div class="info">
+          <div class="t">晴天 <span class="ar">- 周杰伦</span></div>
+          <div class="m"><span class="badge lossless">FLAC</span> 38.2MB</div>
+        </div>
+        <div class="acts">
+          <button class="icon dl"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 屏 2：收藏页 ============ -->
+  <div class="screen" id="sc-fav">
+    <div class="page-head">收藏</div>
+    <div class="page-sub">2 个歌单 · 36 首</div>
+    <div class="results">
+      <div class="song">
+        <div class="cover c4">★</div>
+        <div class="info"><div class="t">我喜欢的音乐</div><div class="m">24 首 · 最近播放 今天</div></div>
+        <div class="acts"><button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button></div>
+      </div>
+      <div class="song">
+        <div class="cover c2">☾</div>
+        <div class="info"><div class="t">深夜 FLAC 仓</div><div class="m">12 首 · 全部无损</div></div>
+        <div class="acts"><button class="icon play"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg></button></div>
+      </div>
+      <div class="sec-title">本地音乐</div>
+      <div class="song">
+        <div class="cover c1">＋</div>
+        <div class="info"><div class="t">扫描本地文件夹</div><div class="m">下载目录 / 自选目录</div></div>
+        <div class="acts"><button class="icon"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 屏 3：下载管理 ============ -->
+  <div class="screen" id="sc-dl">
+    <div class="page-head">下载</div>
+    <div class="page-sub">进行中 1 · 已完成 23</div>
+    <div class="results">
+      <div class="sec-title">进行中</div>
+      <div class="dl-card">
+        <div class="row">
+          <div class="cover c3" style="width:42px;height:42px">♫</div>
+          <div class="info">
+            <div class="t">七里香.flac</div>
+            <div class="m">38% · 4.5MB/s · 剩余 00:32</div>
+          </div>
+          <button class="icon muted" title="取消"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+        </div>
+        <div class="prog"><i style="width:38%"></i></div>
+      </div>
+      <div class="sec-title">已完成</div>
+      <div class="song">
+        <div class="cover c1">♫</div>
+        <div class="info"><div class="t">晴天.flac</div><div class="m">42.8MB · 昨天 · 酷狗</div></div>
+        <div class="acts">
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+          <button class="icon muted"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
+        </div>
+      </div>
+      <div class="song">
+        <div class="cover c2">♫</div>
+        <div class="info"><div class="t">夜曲.mp3</div><div class="m">6.1MB · 昨天 · QQ</div></div>
+        <div class="acts">
+          <button class="icon play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+          <button class="icon muted"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 屏 4：设置 ============ -->
+  <div class="screen" id="sc-set">
+    <div class="page-head">设置</div>
+    <div class="results">
+      <div class="sec-title">下载</div>
+      <div class="set-row"><div class="info"><div class="t">输出目录</div><div class="m">系统下载目录 / MusicHub</div></div><button class="v">修改 ›</button></div>
+      <div class="set-row"><div class="info"><div class="t">文件命名</div><div class="m">歌名 - 歌手</div></div><button class="v">歌名 - 歌手 ›</button></div>
+      <div class="sec-title">搜索</div>
+      <div class="set-row"><div class="info"><div class="t">音源</div><div class="m">酷狗 · 酷我 · 网易 · QQ 全部启用</div></div><button class="v">管理 ›</button></div>
+      <div class="set-row"><div class="info"><div class="t">过滤试听片段</div><div class="m">按码率判据过滤 30s 试听</div></div><div class="switch on"><i></i></div></div>
+      <div class="set-row"><div class="info"><div class="t">无直链结果提示</div><div class="m">付费曲等无直链时在列表标注</div></div><div class="swiperx"><i></i></div></div>
+      <div class="sec-title">播放</div>
+      <div class="set-row"><div class="info"><div class="t">边下边播缓冲</div><div class="m">网速慢时播到末尾自动等待下载</div></div><div class="switch on"><i></i></div></div>
+    </div>
+  </div>
+
+  <!-- 迷你播放条 -->
+  <div class="mini" id="mini" data-open-player>
+    <div class="cover c2">♫</div>
+    <div class="info">
+      <div class="t">晴天 - 周杰伦</div>
+      <div class="m">酷我 · FLAC 边下边播</div>
+    </div>
+    <button class="icon" data-toggle-play><svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+    <button class="icon" data-next><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+    <div class="pbar"><i></i></div>
+  </div>
+
+  <!-- 底部导航 -->
+  <div class="tabbar">
+    <button class="tab on" data-tab="sc-search">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg></span>搜索
+    </button>
+    <button class="tab" data-tab="sc-fav">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>收藏
+    </button>
+    <button class="tab" data-tab="sc-dl">
+      <span class="icon n"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></span>下载
+    </button>
+    <button class="tab" data-tab="sc-set">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg></span>设置
+    </button>
+  </div>
+
+  <!-- ============ 播放页 ============ -->
+  <div class="player" id="player">
+    <div class="player-head">
+      <button class="icon" data-close-player><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg></button>
+      <span class="ttl">正在播放 · 来自「晴天 周杰伦」的搜索</span>
+      <button class="icon" data-open-queue><svg viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h13v-2H7v2zm0 4h13v-2H7v2zM7 7v2h13V7H7z"/></svg></button>
+    </div>
+    <div class="art c2">♫</div>
+    <div class="p-meta">
+      <div class="t">晴天</div>
+      <div class="ar">周杰伦 · 叶惠美 · 酷我 FLAC</div>
+    </div>
+    <div class="lyric">
+      <div class="line">故事的小黄花</div>
+      <div class="line">从出生那年就飘着</div>
+      <div class="line cur">童年的荡秋千</div>
+      <div class="line">随记忆一直晃到现在</div>
+      <div class="line">Re So So Si Do Si La</div>
+      <div class="line">So La Si Si Si Si La Si La So</div>
+    </div>
+    <div class="p-seek">
+      <div class="track"><div class="fill"></div><div class="knob"></div></div>
+      <div class="times"><span>01:32</span><span>04:29</span></div>
+    </div>
+    <div class="p-ctrls">
+      <button class="icon side" title="循环模式"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg></button>
+      <div class="p-main">
+        <button class="icon" style="color:var(--txt)"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" transform="scale(-1,1) translate(-24,0)"/></svg></button>
+        <button class="btn-play" data-toggle-play><svg id="picon" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+        <button class="icon" style="color:var(--txt)" data-next><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      </div>
+      <button class="icon side" title="下载本曲"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+    </div>
+    <div class="p-sub">
+      <button class="icon" title="收藏"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+      <button class="icon" title="查看专辑/歌手（后续）"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg>歌手</button>
+      <button class="icon" title="音质切换"><svg viewBox="0 0 24 24"><path d="M5 17h4v-2H5v2zm-3-5h7v2H2v-2zm3 8h4v-2H5v2zM22 5h-8v2h8V5zm-8 8v2h8v-2h-8zm0-3h8v2h8v-2h-8v3z" opacity="0"/><path d="M3 9h14v2H3V9zm0 4h10v2H3v-2zm0-8h18v2H3V5z"/></svg>音质</button>
+    </div>
+  </div>
+
+  <!-- 队列弹层 -->
+  <div class="sheet-mask" id="qmask" data-close-queue></div>
+  <div class="sheet" id="queue">
+    <div class="grip"></div>
+    <div class="hd"><span class="t">当前队列<span class="s">8 首 · 来自搜索结果</span></span><button class="v muted cap">清空</button></div>
+    <div class="list">
+      <div class="qrow cur"><span class="n">♪</span><div class="info"><div class="t">晴天 - 周杰伦</div><div class="m">酷我 · FLAC</div></div><button class="icon muted"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button></div>
+      <div class="qrow"><span class="n">2</span><div class="info"><div class="t">七里香 - 周杰伦</div><div class="m">酷狗 · FLAC · 下载中</div></div><button class="icon muted"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button></div>
+      <div class="qrow"><span class="n">3</span><div class="info"><div class="t">夜曲 - 周杰伦</div><div class="m">QQ · MP3</div></div><button class="icon muted"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button></div>
+      <div class="qrow"><span class="n">4</span><div class="info"><div class="t">青花瓷 - 周杰伦</div><div class="m">网易 · FLAC</div></div><button class="icon muted"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button></div>
+      <div class="qrow"><span class="n">5</span><div class="info"><div class="t">稻香 - 周杰伦</div><div class="m">酷狗 · MP3</div></div><button class="icon muted"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Tab 切换
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === t.dataset.tab));
+  }));
+
+  // 源筛选 chips（视觉演示）
+  document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    document.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+  }));
+
+  // 播放页开关
+  const player = document.getElementById('player');
+  document.querySelectorAll('[data-open-player]').forEach(el => el.addEventListener('click', e => {
+    if (e.target.closest('[data-toggle-play],[data-next]')) return;
+    player.classList.add('open');
+  }));
+  document.querySelector('[data-close-player]').addEventListener('click', () => player.classList.remove('open'));
+
+  // 播放/暂停
+  const P = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
+  const S = '<path d="M8 5v14l11-7z"/>';
+  let playing = true;
+  document.querySelectorAll('[data-toggle-play]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    playing = !playing;
+    document.querySelectorAll('[data-toggle-play] svg').forEach(svg => svg.innerHTML = playing ? P : S);
+    player.classList.toggle('paused', !playing);
+  }));
+
+  // 队列
+  document.querySelector('[data-open-queue]').addEventListener('click', () => {
+    document.getElementById('queue').classList.add('open');
+    document.getElementById('qmask').classList.add('open');
+  });
+  document.getElementById('qmask').addEventListener('click', () => {
+    document.getElementById('queue').classList.remove('open');
+    document.getElementById('qmask').classList.remove('open');
+  });
+
+  // 点击歌行 → 播放（原型里只切歌名演示）
+  document.querySelectorAll('.song[data-play]').forEach(row => row.addEventListener('click', e => {
+    if (e.target.closest('.acts')) return;
+    const t = row.querySelector('.t').textContent.trim();
+    document.querySelector('#mini .t').textContent = t;
+    document.querySelector('.p-meta .t').textContent = t.split(' - ')[0] || t;
+    document.querySelector('.p-meta .ar').textContent = '周杰伦 · 搜索结果 · 边下边播';
+    player.classList.add('open');
+  }));
+
+  // 进度条动画
+  let pct = 34;
+  setInterval(() => {
+    if (!playing) return;
+    pct = (pct + 0.2) % 100;
+    document.querySelector('.mini .pbar i').style.width = pct + '%';
+    document.querySelector('.track .fill').style.width = pct + '%';
+    document.querySelector('.track .knob').style.left = pct + '%';
+  }, 100);
+</script>
+</body>
+</html>
