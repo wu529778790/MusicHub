@@ -1,5 +1,0 @@
-{
-  "version": "0.3.0",
-  "url": "https://github.com/wu529778790/MusicHub/releases",
-  "note": "首个正式版：OLED 深色媒体库双栏布局、左侧音源栏与目录入口、统一 MusicHub 品牌与图标、收藏夹与本地库、多音源搜索与边下边播"
-}
