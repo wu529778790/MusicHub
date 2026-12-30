@@ -52,7 +52,10 @@ abstract final class HubSpace {
 abstract final class HubFont {
   static const cap = 11.0; // 说明 / 目录 / 辅助信息
   static const body = 13.0; // 正文 / 列表
+  static const song = 14.5; // 歌曲行标题
   static const title = 15.0; // 区块标题
+  static const player = 19.0; // 播放页歌名
+  static const page = 24.0; // 页面大标题（收藏/下载/设置）
 }
 
 ThemeData buildHubTheme() {

@@ -28,6 +28,10 @@ class HubPlayer extends ChangeNotifier {
     _player.durationStream.listen((d) {
       debugPrint('[HubPlayer] duration=$d');
     });
+    // 播放态变化（焦点丢失/自动暂停等）同步通知 UI，别只靠 play()/toggle 的 notify。
+    _player.playingStream.listen((p) {
+      notifyListeners();
+    });
   }
 
   final DownloadManager downloads;
@@ -36,15 +40,57 @@ class HubPlayer extends ChangeNotifier {
   Song? current;
   String error = '';
 
+  /// 播放队列（= 触发播放的那批搜索结果/收藏列表），供播放页上一首/下一首/队列弹层。
+  List<Song> queue = const [];
+  int queueIndex = -1;
+
+  bool get hasNext => queueIndex >= 0 && queueIndex + 1 < queue.length;
+  bool get hasPrev => queueIndex > 0;
+
   bool get playing => _player.playing;
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<bool> get playingStream => _player.playingStream;
   Duration? get duration => _player.duration;
 
+  /// 带队列上下文播放：点搜索结果第 index 行时把整批结果登记为队列。
+  Future<void> playInQueue(List<Song> songs, int index) async {
+    queue = List<Song>.unmodifiable(songs);
+    queueIndex = (index >= 0 && index < songs.length) ? index : -1;
+    await play(songs[index]);
+  }
+
+  /// 点队列弹层里的某一行切歌。
+  Future<void> playAt(int index) async {
+    if (index < 0 || index >= queue.length) return;
+    queueIndex = index;
+    await play(queue[index]);
+  }
+
+  Future<void> next() async {
+    if (hasNext) await playAt(queueIndex + 1);
+  }
+
+  Future<void> previous() async {
+    if (hasPrev) await playAt(queueIndex - 1);
+  }
+
+  /// 从队列删一行（删当前行不打断播放）。
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= queue.length) return;
+    final list = [...queue]..removeAt(index);
+    if (index < queueIndex) queueIndex -= 1;
+    queue = List<Song>.unmodifiable(list);
+    notifyListeners();
+  }
+
   Future<void> play(Song song) async {
     error = '';
     final sameSong =
         current != null && current!.src == song.src && current!.id == song.id;
+    // 从别处（如收藏页）点播同一首歌时把队列指针校到该行。
+    final qi =
+        queue.indexWhere((s) => s.src == song.src && s.id == song.id);
+    if (qi >= 0) queueIndex = qi;
     if (sameSong) {
       _player.playing ? await _player.pause() : await _player.play();
       notifyListeners();
@@ -105,6 +151,9 @@ class HubPlayer extends ChangeNotifier {
     _player.playing ? await _player.pause() : await _player.play();
     notifyListeners();
   }
+
+  /// 播放页进度条拖动 seek。
+  Future<void> seekTo(Duration position) => _player.seek(position);
 
   @override
   void dispose() {

@@ -48,6 +48,11 @@ class DownloadManager extends ChangeNotifier {
 
   DownloadJob? jobOf(Song song) => _jobs[keyOf(song)];
 
+  /// 全部任务（下载管理页展示用；插入序 = 会话内首次触达序）。
+  List<DownloadJob> get allJobs => _jobs.values.toList(growable: false);
+  int get activeCount =>
+      _jobs.values.where((j) => j.state == JobState.downloading).length;
+
   bool isDownloading(Song song) =>
       jobOf(song)?.state == JobState.downloading;
 
