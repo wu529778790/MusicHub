@@ -73,30 +73,46 @@ class SearchPageState extends State<SearchPage> {
               ];
         final songs = [for (final b in blocks) ...b.rows];
 
-        return Column(
-          children: [
-            _searchBar(),
-            if (!atHome) _chips(),
-            Expanded(
-              child: atHome
-                  ? _home()
-                  : ListView.builder(
-                      itemCount: _itemCount(blocks),
-                      itemBuilder: (context, i) =>
-                          _item(context, blocks, songs, i),
-                    ),
-            ),
-          ],
+        return PopScope(
+          // 结果页按系统返回键回首页，而不是直接退出 app。
+          canPop: atHome,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) backHome();
+          },
+          child: Column(
+            children: [
+              _searchBar(),
+              if (!atHome) _chips(),
+              Expanded(
+                child: atHome
+                    ? _home()
+                    : ListView.builder(
+                        itemCount: _itemCount(blocks),
+                        itemBuilder: (context, i) =>
+                            _item(context, blocks, songs, i),
+                      ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 
   Widget _searchBar() {
+    final engine = widget.services.engine;
+    final atHome = engine.keyword.isEmpty || _showHome;
     return Padding(
       padding: const EdgeInsets.fromLTRB(HubSpace.s4, 8, HubSpace.s4, 4),
       child: Row(
         children: [
+          // 结果页给返回首页的明确入口；系统返回键同样回首页（PopScope）。
+          if (!atHome)
+            IconButton(
+              onPressed: backHome,
+              tooltip: '返回首页',
+              icon: const Icon(Icons.arrow_back_rounded, color: HubColors.txt),
+            ),
           Expanded(
             child: TextField(
               controller: _controller,
@@ -105,13 +121,6 @@ class SearchPageState extends State<SearchPage> {
               decoration:
                   const InputDecoration(hintText: '搜索歌名、歌手、专辑'),
             ),
-          ),
-          const SizedBox(width: HubSpace.s2),
-          IconButton(
-            onPressed: _search,
-            tooltip: '搜索',
-            icon: const Icon(Icons.arrow_forward_rounded,
-                color: HubColors.txt),
           ),
         ],
       ),
