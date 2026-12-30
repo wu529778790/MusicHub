@@ -50,8 +50,10 @@ class SearchPageState extends State<SearchPage> {
 
   void _search() {
     final kw = _controller.text.trim();
-    if (kw.isEmpty || widget.services.engine.searching) return;
+    if (kw.isEmpty) return;
     _showHome = false;
+    // 引擎 query 自带 runId 作废旧轮，上一轮还在探测时点新词 = 直接切过去，
+    // 不做 searching 防重入守卫（那会把探测期的点击静默吞掉）。
     widget.services.engine.query(kw);
     widget.services.recent.add(kw);
   }
