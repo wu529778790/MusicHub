@@ -7,6 +7,7 @@ library;
 import 'cover_cache.dart';
 import 'favorites.dart';
 import 'player.dart';
+import 'recent_searches.dart';
 import 'download_manager.dart';
 import 'search_engine.dart';
 import 'sources/http_session.dart';
@@ -17,6 +18,7 @@ class AppServices {
   late final DownloadManager downloads = DownloadManager(session: session);
   late final HubPlayer hub = HubPlayer(downloads: downloads);
   final FavoritesStore favorites = FavoritesStore();
+  final RecentSearches recent = RecentSearches();
   late final CoverCache covers = CoverCache(session);
 
   void disposeAll() {
@@ -24,6 +26,7 @@ class AppServices {
     downloads.dispose();
     engine.dispose();
     favorites.dispose();
+    recent.dispose();
     session.close();
   }
 }

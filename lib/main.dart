@@ -24,6 +24,7 @@ class _MusicHubAppState extends State<MusicHubApp> {
   void initState() {
     super.initState();
     _services.favorites.load();
+    _services.recent.load();
   }
 
   @override

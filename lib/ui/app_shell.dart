@@ -23,6 +23,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
+  final _searchKey = GlobalKey<SearchPageState>();
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +40,10 @@ class _AppShellState extends State<AppShell> {
                 child: IndexedStack(
                   index: _tab,
                   children: [
-                    SearchPage(services: s, autoSearch: widget.autoSearch),
+                    SearchPage(
+                        key: _searchKey,
+                        services: s,
+                        autoSearch: widget.autoSearch),
                     FavoritesPage(services: s),
                     DownloadsPage(services: s),
                     SettingsPage(services: s),
@@ -67,7 +71,7 @@ class _AppShellState extends State<AppShell> {
           height: 62,
           child: Row(
             children: [
-              _tabItem(0, Icons.search_rounded, '搜索'),
+              _tabItem(0, Icons.home_outlined, '首页'),
               _tabItem(1, Icons.favorite_border_rounded, '收藏'),
               _tabItem(2, Icons.download_rounded, '下载',
                   badge: widget.services.downloads.activeCount),
@@ -84,7 +88,11 @@ class _AppShellState extends State<AppShell> {
     final color = on ? HubColors.txt : HubColors.txtDim;
     return Expanded(
       child: InkWell(
-        onTap: () => setState(() => _tab = index),
+        onTap: () {
+          // 首页 Tab 再点一次 = 回首页（从搜索结果切回歌单/歌手入口）。
+          if (index == 0 && _tab == 0) _searchKey.currentState?.backHome();
+          setState(() => _tab = index);
+        },
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
