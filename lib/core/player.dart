@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
 import 'download_manager.dart';
 import 'song.dart';
@@ -140,7 +141,20 @@ class HubPlayer extends ChangeNotifier {
     }
 
     try {
-      await _player.setFilePath(path);
+      // 带媒体信息播（just_audio_background）：锁屏/通知栏有歌名与控制按钮。
+      // 封面用搜索行里带的 URL（没有就不带图，避免为通知再打一次接口）。
+      await _player.setAudioSource(
+        AudioSource.file(
+          path,
+          tag: MediaItem(
+            id: '${song.src}/${song.id}',
+            title: song.name.isEmpty ? '未知歌曲' : song.name,
+            artist: song.artist.isEmpty ? null : song.artist,
+            album: song.album.isEmpty ? null : song.album,
+            artUri: song.cover.isEmpty ? null : Uri.tryParse(song.cover),
+          ),
+        ),
+      );
       await _player.play();
     } catch (e) {
       error = '播放失败：$e';

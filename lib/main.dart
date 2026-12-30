@@ -1,10 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
 import 'core/app_services.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 后台播放保活：通知栏媒体控制 + 前台服务（Android）。
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'com.example.musichub.playback',
+    androidNotificationChannelName: 'MusicHub 播放',
+    androidNotificationOngoing: true,
+    androidStopForegroundOnPause: true,
+  );
   runApp(const MusicHubApp());
 }
 
