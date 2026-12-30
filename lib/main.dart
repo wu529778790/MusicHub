@@ -33,10 +33,24 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  // 冒烟入口：flutter run --dart-define=AUTO_SEARCH=周杰伦 启动即自动搜索（正常启动不生效）。
+  static const _autoSearch = String.fromEnvironment('AUTO_SEARCH');
+
   final _controller = TextEditingController();
   final _session = HttpSession();
   late final _engine = SearchEngine(session: _session);
   late final _downloads = DownloadManager(session: _session);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_autoSearch.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _controller.text = _autoSearch;
+        _search();
+      });
+    }
+  }
 
   @override
   void dispose() {
