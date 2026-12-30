@@ -64,7 +64,8 @@ class _PlayerPageState extends State<PlayerPage> {
       backgroundColor: HubColors.bg,
       body: SafeArea(
         child: ListenableBuilder(
-          listenable: s.hub,
+          // hub：歌/播放态；favorites：爱心实心态要跟着收藏 store 刷。
+          listenable: Listenable.merge([s.hub, s.favorites]),
           builder: (context, _) {
             final hub = s.hub;
             final song = hub.current;
