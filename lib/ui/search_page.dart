@@ -8,6 +8,7 @@ import '../core/app_services.dart';
 import '../core/search_engine.dart';
 import '../core/song.dart';
 import 'player_page.dart';
+import 'skeleton_row.dart';
 import 'song_tile.dart';
 import 'theme.dart';
 
@@ -355,10 +356,14 @@ class SearchPageState extends State<SearchPage> {
   int _itemCount(List<SourceBlock> blocks) {
     var n = 0;
     for (final b in blocks) {
-      n += 1 + b.rows.length;
+      n += 1 + _blockRowCount(b);
     }
     return n;
   }
+
+  /// 一个源块在结果列表里的行数：没数据（搜索中/待探测）铺骨架，有数据用真行数。
+  int _blockRowCount(SourceBlock b) =>
+      (b.phase == 'error' || b.rows.isNotEmpty) ? b.rows.length : 4;
 
   Widget _item(
       BuildContext context, List<SourceBlock> blocks, List<Song> songs, int i) {
@@ -366,7 +371,9 @@ class SearchPageState extends State<SearchPage> {
     for (final b in blocks) {
       if (i < skip + 1) return _groupHead(b);
       skip += 1;
-      if (i < skip + b.rows.length) {
+      final n = _blockRowCount(b);
+      if (i < skip + n) {
+        if (b.rows.isEmpty) return const SkeletonRow();
         final row = b.rows[i - skip];
         final s = widget.services;
         return SongTile(
@@ -378,7 +385,7 @@ class SearchPageState extends State<SearchPage> {
           onDownload: () => _download(s, row),
         );
       }
-      skip += b.rows.length;
+      skip += n;
     }
     return const SizedBox.shrink();
   }
