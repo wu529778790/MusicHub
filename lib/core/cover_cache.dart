@@ -4,7 +4,13 @@
 /// 过期后允许重试——网络抖动导致的取不到不该让封面缺席整个会话。
 library;
 
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'song.dart';
 import 'sources/http_session.dart';
@@ -19,9 +25,11 @@ const Map<String, String> kCoverHeaders = {
 };
 
 class CoverCache {
-  CoverCache(this._session);
+  CoverCache(this._session, {Future<Directory> Function()? dir})
+      : _dir = dir ?? getTemporaryDirectory;
 
   final HttpSession _session;
+  final Future<Directory> Function() _dir;
   final Map<String, Future<String>> _cache = {};
 
   /// 负缓存（取到空串）记录时间，TTL 过后清掉重试。
@@ -32,6 +40,75 @@ class CoverCache {
   final Map<String, Future<Uint8List?>> _bytes = {};
   final Map<String, DateTime> _bytesFailAt = {};
   static const _maxBytesCache = 160;
+
+  // ---- 磁盘缓存（冷启动/离线免重新下载）----
+  static const int _maxDiskFiles = 400;
+  Future<Directory>? _cacheDirFuture;
+  int _diskWrites = 0;
+
+  Future<Directory> _cacheDir() {
+    return _cacheDirFuture ??= () async {
+      final base = await _dir();
+      final d = Directory(
+          '${base.path}${Platform.pathSeparator}musichub_cover_cache');
+      if (!await d.exists()) await d.create(recursive: true);
+      return d;
+    }();
+  }
+
+  Future<File> _diskFile(String url) async {
+    final dir = await _cacheDir();
+    final name = sha1.convert(utf8.encode(url)).toString();
+    return File('${dir.path}${Platform.pathSeparator}$name.img');
+  }
+
+  Future<Uint8List?> _readDisk(String url) async {
+    try {
+      final f = await _diskFile(url);
+      if (!await f.exists()) return null;
+      final b = await f.readAsBytes();
+      if (b.isEmpty) return null;
+      return b;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeDisk(String url, Uint8List bytes) async {
+    try {
+      final f = await _diskFile(url);
+      await f.writeAsBytes(bytes, flush: false);
+      _diskWrites++;
+      if (_diskWrites % 20 == 0) await _pruneDisk();
+    } catch (_) {}
+  }
+
+  /// 磁盘上限：超过 [_maxDiskFiles] 按最后修改时间淘汰最旧的（放到后台做）。
+  Future<void> _pruneDisk() async {
+    try {
+      final dir = await _cacheDir();
+      final files = <File>[];
+      await for (final e in dir.list(followLinks: false)) {
+        if (e is File && e.path.endsWith('.img')) files.add(e);
+      }
+      if (files.length <= _maxDiskFiles) return;
+      final stats = <(File, DateTime)>[];
+      for (final f in files) {
+        try {
+          stats.add((f, (await f.stat()).modified));
+        } catch (_) {}
+      }
+      stats.sort((a, b) => a.$2.compareTo(b.$2));
+      final drop = stats.length - _maxDiskFiles;
+      for (var i = 0; i < drop; i++) {
+        try {
+          await stats[i].$1.delete();
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[CoverCache] 清理磁盘缓存失败：$e');
+    }
+  }
 
   /// 取封面图原始字节（带内存 LRU 缓存 + 失败负缓存）。
   Future<Uint8List?> bytesOf(String raw) {
@@ -56,12 +133,22 @@ class CoverCache {
     while (_bytes.length >= _maxBytesCache) {
       _bytes.remove(_bytes.keys.first);
     }
-    final future = _fetchBytes(raw).then((b) {
-      if (b == null) _bytesFailAt[url] = DateTime.now();
-      return b;
-    });
+    final future = _fetchWithDisk(raw, url);
     _bytes[url] = future;
     return future;
+  }
+
+  /// 先看磁盘（命中免网络），没有才走网络并顺手写盘。
+  Future<Uint8List?> _fetchWithDisk(String raw, String url) async {
+    final fromDisk = await _readDisk(url);
+    if (fromDisk != null) return fromDisk;
+    final b = await _fetchBytes(raw);
+    if (b == null) {
+      _bytesFailAt[url] = DateTime.now();
+      return null;
+    }
+    unawaited(_writeDisk(url, b));
+    return b;
   }
 
   Future<Uint8List?> _fetchBytes(String raw) async {
