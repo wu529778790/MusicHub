@@ -14,17 +14,28 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'download_manager.dart';
+import 'playback_state.dart';
 import 'song.dart';
 
 /// 开播前要求的前缀字节数（约半秒 flac 都不到，安全余量）。
 const int _kStartPrefixBytes = 512 << 10;
 
+/// 播放中进度落盘间隔（切歌/暂停/seek 另外立即存）。
+const Duration _kPersistInterval = Duration(seconds: 5);
+
 class HubPlayer extends ChangeNotifier {
-  HubPlayer({required this.downloads}) {
+  HubPlayer({required this.downloads, PlaybackStore? store})
+      : store = store ?? PlaybackStore() {
     // 状态日志（冒烟期用 adb logcat / flutter run 观察）
     _player.playerStateStream.listen((s) {
       debugPrint(
           '[HubPlayer] state=${s.processingState} playing=${s.playing}');
+    });
+    _player.positionStream.listen((_) {
+      if (current == null || !_player.playing) return;
+      if (DateTime.now().difference(_lastPersist) >= _kPersistInterval) {
+        _persist();
+      }
     });
     _player.durationStream.listen((d) {
       debugPrint('[HubPlayer] duration=$d');
@@ -53,6 +64,10 @@ class HubPlayer extends ChangeNotifier {
   }
 
   final DownloadManager downloads;
+
+  /// 上次播放状态持久化（当前歌/队列/指针/进度）。
+  final PlaybackStore store;
+
   final AudioPlayer _player = AudioPlayer();
 
   Song? current;
@@ -61,6 +76,15 @@ class HubPlayer extends ChangeNotifier {
   /// 播放队列（= 触发播放的那批搜索结果/收藏列表），供播放页上一首/下一首/队列弹层。
   List<Song> queue = const [];
   int queueIndex = -1;
+
+  /// 音频源是否已载入 just_audio。冷启动恢复的歌只有元数据，
+  /// 点播放时走完整取链/开播流程并从 [_resumePos] 续播。
+  bool _hasSource = false;
+
+  /// 冷启动恢复的待续播位置（载入音频源后 seek 过去；切歌清空）。
+  Duration _resumePos = Duration.zero;
+
+  DateTime _lastPersist = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get hasNext => queueIndex >= 0 && queueIndex + 1 < queue.length;
   bool get hasPrev => queueIndex > 0;
@@ -111,6 +135,7 @@ class HubPlayer extends ChangeNotifier {
       await _player.setAudioSource(
         AudioSource.file(job!.filePath, tag: _mediaItem(song)),
       );
+      _hasSource = true;
       await _player.seek(pos);
       await _player.play();
     } catch (e) {
@@ -122,6 +147,35 @@ class HubPlayer extends ChangeNotifier {
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<bool> get playingStream => _player.playingStream;
   Duration? get duration => _player.duration;
+
+  /// 当前待落盘快照：已载入音频源取实时位置，否则取恢复的续播位置。
+  PlaybackState snapshot() => PlaybackState(
+        current: current,
+        queue: queue,
+        queueIndex: queueIndex,
+        position: _hasSource ? _player.position : _resumePos,
+      );
+
+  void _persist() {
+    if (current == null) return;
+    _lastPersist = DateTime.now();
+    unawaited(store.save(snapshot()));
+  }
+
+  /// 冷启动恢复上次播放：只恢复当前歌/队列/指针/位置（不自动出声），
+  /// 用户点播放时走完整开播流程并从上次位置续播。
+  Future<void> restore() async {
+    final st = await store.load();
+    // 读盘期间用户已点播（或已恢复过）：不覆盖。
+    if (st == null || st.current == null || current != null) return;
+    queue = List<Song>.unmodifiable(st.queue);
+    queueIndex = st.queueIndex;
+    current = st.current;
+    error = '';
+    _resumePos = st.position;
+    _hasSource = false;
+    notifyListeners();
+  }
 
   /// 带队列上下文播放：点搜索结果第 index 行时把整批结果登记为队列。
   Future<void> playInQueue(List<Song> songs, int index) async {
@@ -152,6 +206,7 @@ class HubPlayer extends ChangeNotifier {
     if (index < queueIndex) queueIndex -= 1;
     queue = List<Song>.unmodifiable(list);
     notifyListeners();
+    _persist();
   }
 
   Future<void> play(Song song) async {
@@ -161,16 +216,24 @@ class HubPlayer extends ChangeNotifier {
     final qi =
         queue.indexWhere((s) => s.src == song.src && s.id == song.id);
     if (qi >= 0) queueIndex = qi;
-    // 失败态再点同一首 = 重试，而不是当播放/暂停切换。
+    // 失败态再点同一首 = 重试，而不是当播放/暂停切换；
+    // 冷启动恢复的歌还没载入音频源，也走完整开播流程（从上次位置续播）。
     final retrying = sameSong && error.isNotEmpty;
-    if (sameSong && !retrying) {
+    if (sameSong && !retrying && _hasSource) {
       await toggle();
       return;
     }
+    // 恢复的歌保留待续播位置；重试已载入过的歌从当前停住处续；切歌从 0 开始。
+    final resume = !sameSong
+        ? Duration.zero
+        : (_hasSource ? _player.position : _resumePos);
     current = song;
     error = '';
+    _resumePos = resume;
+    _hasSource = false;
     _preparing = true;
     notifyListeners();
+    _persist(); // 切歌即落盘（含新队列/指针）
 
     // 播放即下载（幂等：下载中/已完成则 start 内部直接跳过或复用）
     final job = downloads.jobOf(song);
@@ -221,9 +284,16 @@ class HubPlayer extends ChangeNotifier {
       await _player.setAudioSource(
         AudioSource.file(path, tag: _mediaItem(song)),
       );
+      _hasSource = true;
+      if (!identical(current, song)) return;
+      // 冷启动恢复/失败重试：从上次停住处续播（新歌 resume=0 不 seek）。
+      if (resume > Duration.zero) await _player.seek(resume);
       if (!identical(current, song)) return;
       await _player.play();
+      _resumePos = Duration.zero;
+      _persist();
     } catch (e) {
+      _hasSource = false;
       error = '播放失败：${_cleanErr(e)}';
     }
     _preparing = false;
@@ -236,19 +306,37 @@ class HubPlayer extends ChangeNotifier {
       await play(current!);
       return;
     }
+    if (current == null) return;
+    // 正在准备（取直链/等前缀）时不重复触发开播。
+    if (_preparing) return;
+    // 冷启动恢复的歌还没载入音频源：走完整开播流程续播。
+    if (!_hasSource) {
+      await play(current!);
+      return;
+    }
     // 播完停在结尾后点播放 = 从头再放（completed 状态下裸 play() 是空操作）。
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
       await _player.play();
       notifyListeners();
+      _persist();
       return;
     }
     _player.playing ? await _player.pause() : await _player.play();
     notifyListeners();
+    _persist();
   }
 
   /// 播放页进度条拖动 seek。
-  Future<void> seekTo(Duration position) => _player.seek(position);
+  Future<void> seekTo(Duration position) async {
+    if (_hasSource) {
+      await _player.seek(position);
+    } else {
+      // 恢复态尚未载入音频源：只记位置，开播时 seek 过去。
+      _resumePos = position;
+    }
+    _persist();
+  }
 
   /// 通知栏/锁屏媒体信息。
   MediaItem _mediaItem(Song song) => MediaItem(
@@ -268,6 +356,7 @@ class HubPlayer extends ChangeNotifier {
 
   @override
   void dispose() {
+    _persist();
     _player.dispose();
     super.dispose();
   }
