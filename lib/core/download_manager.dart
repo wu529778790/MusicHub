@@ -4,12 +4,15 @@
 /// 直链优先用搜索已带回的 song.url；没有才按 src 找源现取 direct()。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'download_store.dart';
 import 'downloader.dart';
+import 'heuristics.dart';
 import 'naming.dart';
 import 'song.dart';
 import 'sources/http_session.dart';
@@ -33,10 +36,13 @@ class DownloadJob {
 }
 
 class DownloadManager extends ChangeNotifier {
-  DownloadManager({required this.session}) : _downloader = Downloader();
+  DownloadManager({required this.session, DownloadStore? store})
+      : _downloader = Downloader(),
+        _store = store ?? DownloadStore();
 
   final HttpSession session;
   final Downloader _downloader;
+  final DownloadStore _store;
 
   /// 引擎实例（更新器复用同一份分片下载引擎）。
   Downloader get downloader => _downloader;
@@ -59,11 +65,73 @@ class DownloadManager extends ChangeNotifier {
   bool isDownloading(Song song) =>
       jobOf(song)?.state == JobState.downloading;
 
+  /// 冷启动恢复已下载记录：只恢复落盘文件仍在且大小吻合的已完成任务
+  /// （文件被外部删掉或只剩半成品的不恢复）；重启后下载页不空、可离线点播。
+  Future<void> load() async {
+    final recs = await _store.load();
+    for (final r in recs) {
+      final key = keyOf(r.song);
+      if (_jobs.containsKey(key)) continue;
+      try {
+        final f = File(r.filePath);
+        if (!await f.exists()) continue;
+        final len = await f.length();
+        if (len <= 0) continue;
+        if (!isCompleteFileSize(len, r.song.bytes)) continue;
+        _jobs[key] = DownloadJob(r.song)
+          ..state = JobState.done
+          ..filePath = r.filePath
+          ..received = len
+          ..total = len
+          ..error = '';
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  /// 把所有已完成任务写盘（失败/进行中的不存）。
+  void _persist() {
+    final recs = <DownloadedRecord>[];
+    for (final j in _jobs.values) {
+      if (j.state != JobState.done || j.filePath.isEmpty) continue;
+      recs.add(DownloadedRecord(
+          song: j.song, filePath: j.filePath, bytes: j.received));
+    }
+    unawaited(_store.save(recs));
+  }
+
+  /// 删除已下载文件与记录（对应用户在下载页点删除）。
+  Future<void> remove(Song song) async {
+    final key = keyOf(song);
+    final job = _jobs[key];
+    if (job == null) return;
+    job._token?.cancel();
+    final path = job.filePath;
+    _jobs.remove(key);
+    job.state = JobState.idle;
+    notifyListeners();
+    _persist();
+    if (path.isNotEmpty) {
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (e) {
+        debugPrint('[DownloadManager] 删除文件失败：$e');
+      }
+    }
+  }
+
   Future<void> start(Song song) async {
     final job = _jobs.putIfAbsent(keyOf(song), () => DownloadJob(song));
     if (job.state == JobState.downloading) return;
-    // 已完成的任务不重复下载（误点不整首重下）；要重下走失败态或重启会话。
-    if (job.state == JobState.done) return;
+    // 已完成的任务不重复下载（误点不整首重下）；但如果磁盘上的文件已被
+    // 外部删掉，就当没下载过、重新走完整流程。
+    if (job.state == JobState.done) {
+      if (job.filePath.isNotEmpty && await File(job.filePath).exists()) return;
+      job
+        ..state = JobState.idle
+        ..filePath = '';
+    }
     job
       ..state = JobState.downloading
       ..error = ''
@@ -79,7 +147,8 @@ class DownloadManager extends ChangeNotifier {
         final path =
             '$dir${Platform.pathSeparator}${songBaseName(song)}.${song.ext}';
         final f = File(path);
-        if (await f.exists() && await f.length() == song.bytes) {
+        if (await f.exists() &&
+            isCompleteFileSize(await f.length(), song.bytes)) {
           job
             ..state = JobState.done
             ..filePath = path
@@ -87,6 +156,7 @@ class DownloadManager extends ChangeNotifier {
             ..total = song.bytes
             ..error = '';
           notifyListeners();
+          _persist();
           return;
         }
       }
@@ -131,6 +201,7 @@ class DownloadManager extends ChangeNotifier {
         ..error = e is DownloadCancelled ? '已取消' : _errMsg(e);
     }
     notifyListeners();
+    if (job.state == JobState.done) _persist();
   }
 
   /// 测试注入：绕过注册表现取直链（离线假源场景）。

@@ -61,6 +61,16 @@ String formatDurationText(String duration) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
+/// 落盘文件长度是否与声明体积相符（已完成下载判据）。
+/// 源给的 size 是两位小数四舍五入（如 52.83 MB），实际文件常差几百字节到几 KB
+/// （实测 晴天 声明 55396270 / 实际 55397039）；误差在 16KB 内视为完整落盘，
+/// 超出视为半成品/文件不符。
+bool isCompleteFileSize(int actual, int expected) {
+  if (actual <= 0) return false;
+  if (expected <= 0) return true;
+  return (actual - expected).abs() <= 16 * 1024;
+}
+
 /// 收尾：没有体积（= 拿不到直链）与试听片段的行不入表。
 List<Song> keepDownloadable(Iterable<Song> rows) {
   return rows.where((r) {

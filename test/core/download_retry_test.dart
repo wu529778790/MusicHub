@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musichub/core/download_manager.dart';
+import 'package:musichub/core/download_store.dart';
 import 'package:musichub/core/song.dart';
 import 'package:musichub/core/sources/http_session.dart';
 
@@ -42,7 +43,8 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('dl_retry_test');
     var directCalls = 0;
 
-    final mgr = DownloadManager(session: HttpSession())
+    final mgr = DownloadManager(
+        session: HttpSession(), store: DownloadStore(dir: () async => dir))
       ..outDir = dir.path
       ..directResolver = (song) async {
         directCalls += 1;
@@ -73,7 +75,8 @@ void main() {
     final good = await serveOk();
     final dir = await Directory.systemTemp.createTemp('dl_retry_test');
 
-    final mgr = DownloadManager(session: HttpSession())
+    final mgr = DownloadManager(
+        session: HttpSession(), store: DownloadStore(dir: () async => dir))
       ..outDir = dir.path
       ..directResolver = (song) async {
         fail('行内直链可用时不应现取直链');

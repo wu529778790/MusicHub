@@ -70,6 +70,18 @@ void main() {
     });
   });
 
+  group('isCompleteFileSize', () {
+    test('声明体积与实测差几百字节（四舍五入误差）视为完整', () {
+      expect(isCompleteFileSize(55397039, 55396270), isTrue);
+      expect(isCompleteFileSize(1048576 + 16384, 1048576), isTrue);
+    });
+    test('半成品/明显不符不算完整；声明未知则非空即可', () {
+      expect(isCompleteFileSize(200000, 1048576), isFalse);
+      expect(isCompleteFileSize(0, 1048576), isFalse);
+      expect(isCompleteFileSize(123, 0), isTrue);
+    });
+  });
+
   group('formatDurationText', () {
     test('纯秒数格式化为 m:ss', () {
       expect(formatDurationText('228'), '3:48');

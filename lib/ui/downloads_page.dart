@@ -1,13 +1,15 @@
-/// 下载管理页 —— 进行中（卡片 + 进度）/ 已完成 / 失败 三段；取消、删除入口。
+/// 下载管理页 —— 进行中（卡片 + 进度）/ 已完成 / 失败 三段；取消、删除文件。
 ///
-/// 任务表是会话内存态（DownloadManager 的 job map），应用重启即清空；
-/// 已完成文件的长期管理走系统下载目录。
+/// 进行中/失败是会话内存态；已完成任务持久化（musichub_downloads.json），
+/// 重启后仍在列表里、可直接离线点播，也可删除落盘文件。
 library;
 
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';
+import '../core/song.dart';
+import 'player_page.dart';
 import 'song_tile.dart';
 import 'theme.dart';
 
@@ -52,7 +54,7 @@ class DownloadsPage extends StatelessWidget {
             Expanded(
               child: jobs.isEmpty
                   ? Center(
-                      child: Text('没有下载任务，搜索页里点下载图标试试',
+                      child: Text('还没有下载的歌，搜索页点下载图标试试',
                           style: TextStyle(
                               fontSize: HubFont.body,
                               color: HubColors.txtDim)),
@@ -70,7 +72,19 @@ class DownloadsPage extends StatelessWidget {
                               isCurrent: hub.current != null &&
                                   hub.current!.src == j.song.src &&
                                   hub.current!.id == j.song.id,
-                              onPlay: () => s.hub.play(j.song),
+                              onPlay: () {
+                                s.hub.play(j.song);
+                                showPlayer(context, s);
+                              },
+                              trailing: IconButton(
+                                onPressed: () =>
+                                    _confirmRemove(context, j.song),
+                                visualDensity: VisualDensity.compact,
+                                tooltip: '删除已下载文件',
+                                icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: HubColors.txtDim, size: 22),
+                              ),
                             ),
                         ],
                         if (failed.isNotEmpty) ...[
@@ -80,7 +94,10 @@ class DownloadsPage extends StatelessWidget {
                               services: s,
                               song: j.song,
                               job: j,
-                              onPlay: () => s.hub.play(j.song),
+                              onPlay: () {
+                                s.hub.play(j.song);
+                                showPlayer(context, s);
+                              },
                               onDownload: () => s.downloads.start(j.song),
                             ),
                         ],
@@ -104,14 +121,47 @@ class DownloadsPage extends StatelessWidget {
     );
   }
 
+  /// 删除已下载文件前二次确认，避免误点丢歌。
+  Future<void> _confirmRemove(BuildContext context, Song song) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: HubColors.bgAlt,
+        title: const Text('删除已下载的文件？'),
+        content: Text(
+          [
+            song.name,
+            if (song.artist.isNotEmpty) song.artist,
+          ].join(' - '),
+          style:
+              TextStyle(fontSize: HubFont.body, color: HubColors.txtDim),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('删除', style: TextStyle(color: HubColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await services.downloads.remove(song);
+  }
+
   Widget _activeCard(BuildContext context, DownloadJob j) {
     final f = j.fraction;
     return Container(
       margin:
           const EdgeInsets.symmetric(horizontal: HubSpace.s4, vertical: 5),
       child: InkWell(
-        // 点卡片即可边下边播。
-        onTap: () => services.hub.play(j.song),
+        // 点卡片即可边下边播并进播放页。
+        onTap: () {
+          services.hub.play(j.song);
+          showPlayer(context, services);
+        },
         borderRadius: BorderRadius.circular(HubRadius.m),
         child: Container(
           padding: const EdgeInsets.all(14),
