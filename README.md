@@ -3,8 +3,8 @@
 多音源音乐播放器壳子：搜索、边下边播、下载、歌词。Flutter 实现，目标平台
 Android / Windows / macOS / iOS。
 
-> 本仓库 2026-12-30 重起：旧 LenoLang 实现整体归档在 [`legacy/`](legacy/)（仅作
-> 迁移期参考，迁移完成后删除），git 历史已丢弃、全新开始。
+> 本仓库 2026-12-30 用 Flutter 重起：旧 LenoLang 实现已删除（git 历史已丢弃，
+> 无法从历史找回），从此全新开始。
 
 ## 架构
 
@@ -58,6 +58,3 @@ flutter test          # core 层单测（本地起假源服务/假 CDN，离线�
 flutter analyze
 flutter run           # android / macos / windows
 ```
-
-`legacy/` 是旧 LenoLang 实现的完整归档（含 `AGENTS.md` 的写法沉淀与两份路线
-文档），迁移期间查阅用，勿在此目录继续开发。
