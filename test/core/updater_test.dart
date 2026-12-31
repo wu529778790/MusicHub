@@ -45,4 +45,28 @@ void main() {
       expect(parseTagFromLocation('/a/b/releases'), '');
     });
   });
+
+  group('updateApkFileName', () {
+    test('按 tag 生成独立文件名', () {
+      expect(updateApkFileName('v1.0.7'), 'musichub_update_v1.0.7.apk');
+      expect(updateApkFileName('v1.0.7'), isNot(updateApkFileName('v1.0.8')));
+    });
+    test('非法字符替换、空 tag 兜底', () {
+      expect(updateApkFileName('../v1/0'), 'musichub_update_.._v1_0.apk');
+      expect(updateApkFileName('  '), 'musichub_update_unknown.apk');
+    });
+  });
+
+  group('canReuseExistingUpdate', () {
+    test('远端总长已知且与本地一致 → 允许续传', () {
+      expect(canReuseExistingUpdate(100, 100), isTrue);
+      expect(canReuseExistingUpdate(0, 0), isFalse);
+    });
+    test('长度不一致或远端长度未知 → 必须删掉重下', () {
+      expect(canReuseExistingUpdate(20368444, 20623517), isFalse);
+      expect(canReuseExistingUpdate(100, 200), isFalse);
+      expect(canReuseExistingUpdate(100, null), isFalse);
+      expect(canReuseExistingUpdate(100, 0), isFalse);
+    });
+  });
 }

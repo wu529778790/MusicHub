@@ -39,6 +39,21 @@ List<int> _parts(String v) {
   ];
 }
 
+/// 更新包临时文件名（按 tag 隔离，避免旧版本残留文件被断点续传接着写）。
+/// 只保留安全字符，防止奇葩 tag 带出路径分隔符。
+String updateApkFileName(String tag) {
+  final safe = tag.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  return 'musichub_update_${safe.isEmpty ? 'unknown' : safe}.apk';
+}
+
+/// 已有本地文件能否直接续传：只有远端总长已知且与本地长度完全一致才复用。
+/// 长度不同（旧版本残留/半成品被覆盖）必须删掉重下，否则续传拼出混合包，
+/// 系统安装器报「解析软件包出现问题：Package info is null」。
+bool canReuseExistingUpdate(int? localLength, int? remoteTotal) {
+  if (remoteTotal == null || remoteTotal <= 0) return false;
+  return localLength == remoteTotal;
+}
+
 /// /owner/repo/releases/tag/vX.Y.Z 这类 Location → vX.Y.Z；解析不出返回 ''。
 String parseTagFromLocation(String location) {
   final segs = Uri.tryParse(location)?.pathSegments ?? const [];
@@ -110,8 +125,30 @@ class Updater extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await getTemporaryDirectory();
-      final path =
-          '${dir.path}${Platform.pathSeparator}musichub_update.apk';
+      final fileName = updateApkFileName(latestVersion);
+      final path = '${dir.path}${Platform.pathSeparator}$fileName';
+      // 清掉旧命名/旧版本的更新包（v1.0.6 时代的 musichub_update.apk 等）。
+      await for (final ent in dir.list()) {
+        if (ent is File) {
+          final name = ent.uri.pathSegments.last;
+          if (name.startsWith('musichub_update') && name != fileName) {
+            try {
+              await ent.delete();
+            } catch (_) {}
+          }
+        }
+      }
+      final remoteTotal = await _remoteTotal(apkUrl);
+      final existing = File(path);
+      if (await existing.exists()) {
+        final keep = canReuseExistingUpdate(
+            await existing.length(), remoteTotal);
+        if (!keep) {
+          try {
+            await existing.delete();
+          } catch (_) {}
+        }
+      }
       final f = await _downloader.download(
         apkUrl,
         path,
@@ -121,7 +158,15 @@ class Updater extends ChangeNotifier {
           notifyListeners();
         },
       );
+      // 下载结果必须与远端总长一致，否则宁可报错重试也不交给安装器。
+      if (remoteTotal != null && await f.length() != remoteTotal) {
+        try {
+          await f.delete();
+        } catch (_) {}
+        throw Exception('安装包下载不完整，请重试');
+      }
       apkPath = f.path;
+      progress = 1.0;
       phase = UpdatePhase.ready;
     } catch (e) {
       phase = UpdatePhase.error;
@@ -172,6 +217,40 @@ class Updater extends ChangeNotifier {
       }
     }
     return (tag, apkUrl);
+  }
+
+  /// 远端 APK 总长（Range 0-0 探 206 的 Content-Range；拿不到返回 null）。
+  Future<int?> _remoteTotal(String url) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('Range', 'bytes=0-0');
+      req.headers.set('User-Agent', 'MusicHub');
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      int? total;
+      final cr = res.headers.value('content-range') ?? '';
+      final slash = cr.lastIndexOf('/');
+      if (slash >= 0) {
+        total = int.tryParse(cr.substring(slash + 1).trim());
+      }
+      if (total == null) {
+        final cl = res.headers.value('content-length');
+        if (res.statusCode == HttpStatus.ok && cl != null) {
+          total = int.tryParse(cl);
+        }
+      }
+      // 206 只有 1 字节，读完释放连接；200 说明 Range 被忽略，直接记长度后
+      // 由 finally 的 close(force: true) 中断，不白下整包。
+      if (res.statusCode == HttpStatus.partialContent) {
+        await res.drain<void>().catchError((_) {});
+      }
+      return total;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<Map<String, dynamic>> _fetchRelease() async {
