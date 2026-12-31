@@ -1,4 +1,5 @@
-/// 底部迷你播放条 —— 封面 + 歌名 + 播放/下一首 + 细进度线；点卡片进播放页。
+/// 底部迷你播放条 —— 封面 + 歌名 + 播放/下一首；点卡片进播放页。
+/// 缓冲反馈走副标「缓冲中…」，播放/暂停图标不换成转圈（与大播放键同口径）。
 library;
 
 import 'package:flutter/material.dart';
@@ -78,29 +79,15 @@ class MiniPlayer extends StatelessWidget {
                       ],
                     ),
                   ),
-                  ListenableBuilder(
-                    listenable: hub,
-                    builder: (context, _) => IconButton(
-                      onPressed: hub.toggle,
-                      visualDensity: VisualDensity.compact,
-                      tooltip: hub.buffering
-                          ? '缓冲中'
-                          : hub.playing
-                              ? '暂停'
-                              : '播放',
-                      icon: hub.buffering
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: HubColors.txt),
-                            )
-                          : Icon(
-                              hub.playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              color: HubColors.txt,
-                            ),
+                  IconButton(
+                    onPressed: hub.toggle,
+                    visualDensity: VisualDensity.compact,
+                    tooltip: hub.playing ? '暂停' : '播放',
+                    icon: Icon(
+                      hub.playing
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: HubColors.txt,
                     ),
                   ),
                   IconButton(
