@@ -31,6 +31,15 @@ class SearchPageState extends State<SearchPage> {
   /// 搜索中/探测中的源块在扁平列表里铺的骨架行数。
   static const _skeletonRows = 4;
 
+  /// 热门歌手（首屏横向条默认展示前 [_singersCollapsed] 位，查看全部展开）。
+  static const _allSingers = [
+    '周杰伦', '林俊杰', '陈奕迅', '邓紫棋', '毛不易', '张学友', '朴树', '王菲',
+    '薛之谦', '李荣浩', '周深', '五月天', '孙燕姿', '蔡依林', '田馥甄', '王力宏',
+    '陶喆', '汪苏泷', '张杰', '华晨宇', '许嵩', '郭顶', '告五人', '凤凰传奇',
+  ];
+  static const _singersCollapsed = 10;
+  bool _singersExpanded = false;
+
   /// 搜过之后首页内容被结果替换；再点一次「首页」Tab 回到首页。
   bool _showHome = true;
 
@@ -203,70 +212,162 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 首页内容：推荐歌单（真实接口）+ 热门新歌 + 热门歌手。
+  /// 首页：推荐歌单 + 热门新歌 + 热门歌手。
+  /// 三个板块都做成紧凑的横向条，保证第一屏能同时看到。
   Widget _home() {
-    const singers = ['周杰伦', '林俊杰', '陈奕迅', '邓紫棋', '毛不易', '张学友', '朴树', '王菲'];
     final s = widget.services;
     final feed = s.homeFeed;
     final hot = feed.hotSongs;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(HubSpace.s4, HubSpace.s3, HubSpace.s4,
-          120),
+      padding: const EdgeInsets.only(top: HubSpace.s3, bottom: 120),
       children: [
         if (feed.playlists.isNotEmpty) ...[
-          _sectionHead('推荐歌单'),
-          _playlistGrid(feed.playlists),
+          _padded(_sectionHead('推荐歌单')),
+          _playlistRow(feed.playlists),
           const SizedBox(height: HubSpace.s4),
         ],
         if (hot.isNotEmpty) ...[
-          _sectionHead('热门新歌'),
-          for (var i = 0; i < hot.length; i++)
-            SongTile(
-              services: s,
-              song: hot[i],
-              job: s.downloads.jobOf(hot[i]),
-              isCurrent: _isCurrent(s, hot[i]),
-              onPlay: () {
+          _padded(_sectionHead('热门新歌')),
+          _hotRow(hot),
+          const SizedBox(height: HubSpace.s4),
+        ],
+        _padded(_sectionHead(
+          '热门歌手',
+          trailing: _singersExpanded ? '收起' : '查看全部 ›',
+          onTap: () => setState(() => _singersExpanded = !_singersExpanded),
+        )),
+        if (_singersExpanded)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+            child: Wrap(
+              spacing: HubSpace.s3,
+              runSpacing: HubSpace.s3,
+              children: [
+                for (final name in _allSingers) _singerAvatar(name),
+              ],
+            ),
+          )
+        else
+          _singerRow(_allSingers.take(_singersCollapsed).toList()),
+      ],
+    );
+  }
+
+  Widget _padded(Widget child) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+        child: child,
+      );
+
+  Widget _sectionHead(String title, {String? trailing, VoidCallback? onTap}) {
+    final text = Text(title,
+        style: TextStyle(
+            fontSize: HubFont.title,
+            fontWeight: FontWeight.w700,
+            color: HubColors.txt));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: HubSpace.s2),
+      child: trailing == null
+          ? text
+          : Row(
+              children: [
+                text,
+                const Spacer(),
+                GestureDetector(
+                  onTap: onTap,
+                  behavior: HitTestBehavior.opaque,
+                  child: Text(trailing,
+                      style: TextStyle(
+                          fontSize: HubFont.cap, color: HubColors.txtDim)),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _playlistRow(List<PlaylistCard> cards) {
+    return SizedBox(
+      height: 166,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+        itemCount: cards.length,
+        separatorBuilder: (context, _) => const SizedBox(width: HubSpace.s2),
+        itemBuilder: (context, i) => _playlistCard(cards[i]),
+      ),
+    );
+  }
+
+  Widget _hotRow(List<Song> hot) {
+    final s = widget.services;
+    return SizedBox(
+      height: 156,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+        itemCount: hot.length,
+        separatorBuilder: (context, _) => const SizedBox(width: HubSpace.s2),
+        itemBuilder: (context, i) {
+          final song = hot[i];
+          return SizedBox(
+            width: 104,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
                 s.hub.playInQueue(hot, i);
                 showPlayer(context, s);
               },
-              onDownload: () => _download(s, hot[i]),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(HubRadius.m),
+                    child: SizedBox(
+                      width: 104,
+                      height: 104,
+                      child: FutureBuilder<String>(
+                        future: s.covers.urlOf(song),
+                        builder: (context, snap) => CoverImage(
+                          services: s,
+                          url: snap.data ?? '',
+                          placeholder: _coverPlaceholder(),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(song.name,
+                      style: TextStyle(
+                          fontSize: HubFont.body + 0.5,
+                          fontWeight: FontWeight.w500,
+                          color: HubColors.txt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 1),
+                  Text(song.artist,
+                      style: TextStyle(
+                          fontSize: HubFont.cap, color: HubColors.txtDim),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ],
+              ),
             ),
-          const SizedBox(height: HubSpace.s4),
-        ],
-        _sectionHead('热门歌手'),
-        Wrap(
-          spacing: HubSpace.s3,
-          runSpacing: HubSpace.s3,
-          children: [
-            for (final name in singers) _singerAvatar(name),
-          ],
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
-  Widget _playlistGrid(List<PlaylistCard> cards) {
-    final w = (MediaQuery.of(context).size.width -
-            HubSpace.s4 * 2 - HubSpace.s2) /
-        2;
-    return Wrap(
-      spacing: HubSpace.s2,
-      runSpacing: HubSpace.s3,
-      children: [
-        for (final c in cards) _playlistCard(c, w),
-      ],
-    );
-  }
-
-  Widget _sectionHead(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: HubSpace.s2),
-      child: Text(title,
-          style: TextStyle(
-              fontSize: HubFont.title,
-              fontWeight: FontWeight.w700,
-              color: HubColors.txt)),
+  Widget _singerRow(List<String> names) {
+    return SizedBox(
+      height: 84,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+        itemCount: names.length,
+        separatorBuilder: (context, _) => const SizedBox(width: HubSpace.s3),
+        itemBuilder: (context, i) => _singerAvatar(names[i]),
+      ),
     );
   }
 
@@ -310,10 +411,10 @@ class SearchPageState extends State<SearchPage> {
   }
 
   /// 推荐歌单卡片：真实封面（1:1）+ 标题 + 曲目数/播放量；点开歌单页。
-  Widget _playlistCard(PlaylistCard card, double w) {
+  Widget _playlistCard(PlaylistCard card) {
     final s = widget.services;
     return SizedBox(
-      width: w,
+      width: 112,
       child: GestureDetector(
         onTap: () {
           Navigator.of(context).push(MaterialPageRoute(
@@ -321,16 +422,18 @@ class SearchPageState extends State<SearchPage> {
           ));
         },
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(HubRadius.m),
-              child: AspectRatio(
-                aspectRatio: 1,
+              child: SizedBox(
+                width: 112,
+                height: 112,
                 child: _playlistCover(card.cover),
               ),
             ),
-            const SizedBox(height: HubSpace.s2),
+            const SizedBox(height: 6),
             Text(card.title,
                 style: TextStyle(
                     fontSize: HubFont.song,
