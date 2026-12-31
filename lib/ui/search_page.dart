@@ -5,9 +5,12 @@ library;
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/home_feed.dart';
 import '../core/search_engine.dart';
 import '../core/song.dart';
+import 'cover_image.dart';
 import 'player_page.dart';
+import 'playlist_page.dart';
 import 'skeleton_row.dart';
 import 'song_tile.dart';
 import 'theme.dart';
@@ -68,7 +71,8 @@ class SearchPageState extends State<SearchPage> {
     final engine = widget.services.engine;
     final s = widget.services;
     return ListenableBuilder(
-      listenable: Listenable.merge([engine, s.downloads, s.hub, s.recent]),
+      listenable: Listenable.merge(
+          [engine, s.downloads, s.hub, s.recent, s.homeFeed]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
         // 扁平化结果：不按源分组（用户只关心能不能听），同名词去重——
@@ -200,22 +204,19 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 首页内容：最近搜索 + 热门歌手 + 热门歌单，全部点击即搜。
+  /// 首页内容：最近搜索 + 推荐歌单（真实接口）+ 热门新歌 + 热门歌手。
   Widget _home() {
     const singers = ['周杰伦', '林俊杰', '陈奕迅', '邓紫棋', '毛不易', '张学友', '朴树', '王菲'];
-    const playlists = [
-      ('深夜无损仓', 'Beyond · FLAC 精选', 'Beyond'),
-      ('华语经典', '一代人的合唱', '张学友'),
-      ('安静时分', '钢琴与纯音乐', '钢琴曲'),
-      ('青春回忆', '校园民谣与流行', '朴树'),
-    ];
-    final recent = widget.services.recent.items;
+    final s = widget.services;
+    final recent = s.recent.items;
+    final feed = s.homeFeed;
+    final hot = feed.hotSongs;
     return ListView(
       padding: const EdgeInsets.fromLTRB(HubSpace.s4, HubSpace.s3, HubSpace.s4,
           120),
       children: [
         if (recent.isNotEmpty) ...[
-          _sectionHead('最近搜索', onClear: () => widget.services.recent.clear()),
+          _sectionHead('最近搜索', onClear: () => s.recent.clear()),
           Wrap(
             spacing: HubSpace.s2,
             runSpacing: HubSpace.s2,
@@ -248,6 +249,27 @@ class SearchPageState extends State<SearchPage> {
           ),
           const SizedBox(height: HubSpace.s4),
         ],
+        if (feed.playlists.isNotEmpty) ...[
+          _sectionHead('推荐歌单'),
+          _playlistGrid(feed.playlists),
+          const SizedBox(height: HubSpace.s4),
+        ],
+        if (hot.isNotEmpty) ...[
+          _sectionHead('热门新歌'),
+          for (var i = 0; i < hot.length; i++)
+            SongTile(
+              services: s,
+              song: hot[i],
+              job: s.downloads.jobOf(hot[i]),
+              isCurrent: _isCurrent(s, hot[i]),
+              onPlay: () {
+                s.hub.playInQueue(hot, i);
+                showPlayer(context, s);
+              },
+              onDownload: () => _download(s, hot[i]),
+            ),
+          const SizedBox(height: HubSpace.s4),
+        ],
         _sectionHead('热门歌手'),
         Wrap(
           spacing: HubSpace.s3,
@@ -256,15 +278,19 @@ class SearchPageState extends State<SearchPage> {
             for (final name in singers) _singerAvatar(name),
           ],
         ),
-        const SizedBox(height: HubSpace.s4),
-        _sectionHead('热门歌单'),
-        Wrap(
-          spacing: HubSpace.s2,
-          runSpacing: HubSpace.s2,
-          children: [
-            for (final (title, sub, kw) in playlists) _playlistCard(title, sub, kw),
-          ],
-        ),
+      ],
+    );
+  }
+
+  Widget _playlistGrid(List<PlaylistCard> cards) {
+    final w = (MediaQuery.of(context).size.width -
+            HubSpace.s4 * 2 - HubSpace.s2) /
+        2;
+    return Wrap(
+      spacing: HubSpace.s2,
+      runSpacing: HubSpace.s3,
+      children: [
+        for (final c in cards) _playlistCard(c, w),
       ],
     );
   }
@@ -331,41 +357,37 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 歌单卡片：占位封面块 + 标题 + 副标。歌单=主题词搜索，结果即歌单内容。
-  Widget _playlistCard(String title, String sub, String keyword) {
-    final w = (MediaQuery.of(context).size.width -
-            HubSpace.s4 * 2 - HubSpace.s2) / 2;
-    return GestureDetector(
-      onTap: () => _searchKw(keyword),
-      child: Container(
-        width: w,
-        padding: const EdgeInsets.all(HubSpace.s3),
-        decoration: BoxDecoration(
-          color: HubColors.bgCard,
-          borderRadius: BorderRadius.circular(HubRadius.m),
-        ),
+  /// 推荐歌单卡片：真实封面（1:1）+ 标题 + 曲目数/播放量；点开歌单页。
+  Widget _playlistCard(PlaylistCard card, double w) {
+    final s = widget.services;
+    return SizedBox(
+      width: w,
+      child: GestureDetector(
+        onTap: () {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PlaylistPage(services: s, card: card),
+          ));
+        },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              height: 64,
-              decoration: BoxDecoration(
-                color: HubColors.bgHover,
-                borderRadius: BorderRadius.circular(HubRadius.s),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(HubRadius.m),
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: _playlistCover(card.cover),
               ),
-              alignment: Alignment.center,
-              child: const Icon(Icons.queue_music_rounded,
-                  size: 30, color: HubColors.txtDim),
             ),
             const SizedBox(height: HubSpace.s2),
-            Text(title,
+            Text(card.title,
                 style: TextStyle(
                     fontSize: HubFont.song,
                     fontWeight: FontWeight.w600,
                     color: HubColors.txt),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis),
-            Text(sub,
+            const SizedBox(height: 2),
+            Text(card.metaText,
                 style: TextStyle(
                     fontSize: HubFont.cap, color: HubColors.txtDim),
                 maxLines: 1,
@@ -375,6 +397,21 @@ class SearchPageState extends State<SearchPage> {
       ),
     );
   }
+
+  Widget _playlistCover(String url) {
+    return CoverImage(
+      services: widget.services,
+      url: url,
+      placeholder: _coverPlaceholder(),
+    );
+  }
+
+  Widget _coverPlaceholder() => Container(
+        color: HubColors.bgCard,
+        alignment: Alignment.center,
+        child: const Icon(Icons.music_note_rounded,
+            size: 34, color: HubColors.txtDim),
+      );
 
   void _searchKw(String kw) {
     _controller.text = kw;

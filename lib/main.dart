@@ -36,6 +36,7 @@ class _MusicHubAppState extends State<MusicHubApp> {
     _services.recent.load();
     _services.downloads.load();
     _services.hub.restore();
+    _services.homeFeed.load();
   }
 
   @override

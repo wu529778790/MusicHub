@@ -1,0 +1,298 @@
+/// 首页内容源 —— 真实推荐歌单 + 热门新歌（网易云匿名公开接口，无需登录）。
+///
+/// 实测口径（2026-12-31）：
+///   · 推荐歌单：GET /api/personalized/playlist?limit=6 返回 id/name/picUrl/
+///     playCount/trackCount；歌单详情 /api/v1/playlist/detail 的 tracks 只给前
+///     10 首预览，全量要靠 trackIds → /api/v3/song/detail 批量查（每批 50 个）；
+///   · 热门新歌：GET /api/personalized/newsong?limit=10（song 字段结构同搜索）；
+///   · 可播性统一用 batchSizes（官方 320k 直链有体积=免费可播）+ keepDownloadable
+///     过滤（无体积 VIP / 试听片段），不依赖第三方聚合，1 次批量请求亚秒回来。
+///   · 接口失败静默降级（对应板块隐藏/空态），不阻断首页其余内容。
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'heuristics.dart';
+import 'song.dart';
+import 'sources/http_session.dart';
+import 'sources/netease_source.dart';
+
+const String _base = 'https://music.163.com';
+
+/// 歌单详情最多检查前 60 首（批量查详情 + 直链体积，避免整单几百首耗时）。
+const int kPlaylistPreviewLimit = 60;
+
+const Map<String, String> _headers = {
+  'User-Agent': kNeteaseUa,
+  'Referer': 'https://music.163.com/',
+};
+
+/// 首页歌单卡片（推荐歌单）。
+class PlaylistCard {
+  const PlaylistCard({
+    required this.id,
+    required this.title,
+    required this.cover,
+    this.trackCount = 0,
+    this.playCount = 0,
+  });
+
+  final String id;
+  final String title;
+  final String cover;
+  final int trackCount;
+  final int playCount;
+
+  String get metaText => [
+        if (trackCount > 0) '$trackCount 首',
+        if (formatPlayCount(playCount).isNotEmpty)
+          '${formatPlayCount(playCount)} 播放',
+      ].join(' · ');
+}
+
+/// 播放量中文缩写：101871016 → "1 亿"，41427972 → "4143 万"。
+String formatPlayCount(dynamic raw) {
+  final n = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
+  if (n <= 0) return '';
+  if (n >= 100000000) {
+    final v = n / 100000000;
+    final s = v.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+    return '$s 亿';
+  }
+  if (n >= 10000) return '${(n / 10000).round()} 万';
+  return '$n';
+}
+
+/// 解析 /api/personalized/playlist 响应（纯函数，单测用）。
+List<PlaylistCard> parseRecommendedPlaylists(dynamic root) {
+  if (root is! Map) return const [];
+  final list = root['result'];
+  if (list is! List) return const [];
+  final out = <PlaylistCard>[];
+  for (final it in list) {
+    if (it is! Map) continue;
+    final id = asStr(it['id']);
+    final name = asStr(it['name']).trim();
+    if (id.isEmpty || name.isEmpty) continue;
+    out.add(PlaylistCard(
+      id: id,
+      title: name,
+      cover: coverWithSize(asStr(it['picUrl']), 400),
+      trackCount: asInt(it['trackCount']),
+      playCount: it['playCount'] is num
+          ? (it['playCount'] as num).toInt()
+          : int.tryParse(asStr(it['playCount'])) ?? 0,
+    ));
+  }
+  return out;
+}
+
+/// 解析 /api/v1/playlist/detail 的 trackIds → 曲目 id 列表（截前 [limit] 首）。
+List<String> parsePlaylistTrackIds(dynamic root, {int limit = 0}) {
+  if (root is! Map) return const [];
+  final pl = root['playlist'] ?? root['result'];
+  if (pl is! Map) return const [];
+  final tids = pl['trackIds'];
+  if (tids is! List) return const [];
+  final out = <String>[];
+  for (final t in tids) {
+    final id = t is Map ? asStr(t['id']) : '';
+    if (id.isEmpty) continue;
+    out.add(id);
+    if (limit > 0 && out.length >= limit) break;
+  }
+  return out;
+}
+
+/// 解析 /api/v3/song/detail 响应 → 按 id 索引的歌曲行（带 500 档封面）。
+Map<String, Song> parseSongDetailMap(dynamic root) {
+  final out = <String, Song>{};
+  if (root is! Map) return out;
+  final songs = root['songs'];
+  if (songs is! List) return out;
+  for (final it in songs) {
+    if (it is! Map) continue;
+    final m = it.cast<String, dynamic>();
+    final s = parseNeteaseSong(m);
+    if (s == null) continue;
+    var pic = asStr(((m['al'] as Map?)?['picUrl']));
+    if (pic.isEmpty) pic = asStr(((m['album'] as Map?)?['picUrl']));
+    out[s.id] = Song(
+      id: s.id,
+      name: s.name,
+      artist: s.artist,
+      album: s.album,
+      duration: s.duration,
+      src: s.src,
+      cover: coverWithSize(pic, 500),
+    );
+  }
+  return out;
+}
+
+/// 解析 /api/personalized/newsong 响应 → 歌曲行（封面取 picUrl，带 300 档）。
+List<Song> parseNewsongSongs(dynamic root) {
+  if (root is! Map) return const [];
+  final list = root['result'];
+  if (list is! List) return const [];
+  final out = <Song>[];
+  for (final it in list) {
+    if (it is! Map) continue;
+    final rawSong = it['song'];
+    if (rawSong is! Map) continue;
+    final s = parseNeteaseSong(rawSong.cast<String, dynamic>());
+    if (s == null) continue;
+    var pic = asStr(it['picUrl']);
+    if (pic.isEmpty) pic = asStr(((rawSong['album'] as Map?)?['picUrl']));
+    if (pic.isEmpty) pic = asStr(((rawSong['al'] as Map?)?['picUrl']));
+    out.add(Song(
+      id: s.id,
+      name: s.name,
+      artist: s.artist,
+      album: s.album,
+      duration: s.duration,
+      src: s.src,
+      cover: coverWithSize(pic, 300),
+    ));
+  }
+  return out;
+}
+
+class HomeFeed extends ChangeNotifier {
+  HomeFeed({required this.session});
+
+  final HttpSession session;
+
+  List<PlaylistCard> playlists = const [];
+  List<Song> hotSongs = const [];
+  bool loading = false;
+  bool loaded = false;
+
+  final Map<String, List<Song>> _playlistCache = {};
+
+  /// 首页数据加载（启动时调一次；失败的各板块保持空、界面自然隐藏）。
+  Future<void> load({bool force = false}) async {
+    if (loading) return;
+    if (loaded && !force) return;
+    loading = true;
+    notifyListeners();
+    await Future.wait([_loadPlaylists(), _loadHotSongs()]);
+    loading = false;
+    loaded = true;
+    notifyListeners();
+  }
+
+  Future<void> _loadPlaylists() async {
+    try {
+      final resp = await session.get(
+          '$_base/api/personalized/playlist?limit=6',
+          headers: _headers,
+          timeout: const Duration(seconds: 10));
+      if (!resp.ok) return;
+      final list = parseRecommendedPlaylists(jsonDecode(resp.body));
+      if (list.isNotEmpty) playlists = list;
+    } catch (e) {
+      debugPrint('[HomeFeed] 推荐歌单加载失败：$e');
+    }
+  }
+
+  Future<void> _loadHotSongs() async {
+    try {
+      final resp = await session.get(
+          '$_base/api/personalized/newsong?limit=6',
+          headers: _headers,
+          timeout: const Duration(seconds: 10));
+      if (!resp.ok) return;
+      final base = parseNewsongSongs(jsonDecode(resp.body));
+      if (base.isEmpty) return;
+      final sizes = await batchSizes(session, [for (final s in base) s.id]);
+      final rows = <Song>[];
+      for (final s in base) {
+        final sz = sizes[s.id] ?? 0;
+        if (sz <= 0) continue;
+        rows.add(Song(
+          id: s.id,
+          name: s.name,
+          artist: s.artist,
+          album: s.album,
+          duration: s.duration,
+          src: s.src,
+          cover: s.cover,
+          ext: 'mp3',
+          bytes: sz,
+          sizeText: fmtSize(sz),
+        ));
+      }
+      final kept = keepDownloadable(rows);
+      if (kept.isNotEmpty) hotSongs = List.unmodifiable(kept);
+    } catch (e) {
+      debugPrint('[HomeFeed] 热门新歌加载失败：$e');
+    }
+  }
+
+  /// 歌单曲目：前 [kPlaylistPreviewLimit] 首过滤出可播放的（内存缓存）。
+  Future<List<Song>> playlistSongs(PlaylistCard card,
+      {bool refresh = false}) async {
+    if (!refresh && _playlistCache.containsKey(card.id)) {
+      return _playlistCache[card.id]!;
+    }
+    List<Song> songs;
+    try {
+      songs = List.unmodifiable(await _fetchPlaylistSongs(card.id));
+    } catch (e) {
+      debugPrint('[HomeFeed] 歌单 ${card.id} 曲目加载失败：$e');
+      songs = const [];
+    }
+    if (songs.isNotEmpty || refresh) {
+      _playlistCache[card.id] = songs;
+    }
+    return songs;
+  }
+
+  Future<List<Song>> _fetchPlaylistSongs(String id) async {
+    final detResp = await session.get(
+        '$_base/api/v1/playlist/detail?id=$id',
+        headers: _headers,
+        timeout: const Duration(seconds: 10));
+    if (!detResp.ok) return const [];
+    final ids = parsePlaylistTrackIds(jsonDecode(detResp.body),
+        limit: kPlaylistPreviewLimit);
+    if (ids.isEmpty) return const [];
+
+    // 批量查歌曲详情（每批 50 个，顺序不保证 ⇒ 按 id 归位）。
+    final detailById = <String, Song>{};
+    for (var i = 0; i < ids.length; i += 50) {
+      final batch = ids.sublist(i, i + 50 > ids.length ? ids.length : i + 50);
+      final cj = batch.map((x) => '{"id":$x}').join(',');
+      final resp = await session.get(
+          '$_base/api/v3/song/detail?c=${Uri.encodeComponent('[$cj]')}',
+          headers: {'User-Agent': kNeteaseUa, 'Accept': '*/*'},
+          timeout: const Duration(seconds: 15));
+      if (!resp.ok) continue;
+      detailById.addAll(parseSongDetailMap(jsonDecode(resp.body)));
+    }
+    final sizes = await batchSizes(session, ids);
+    final rows = <Song>[];
+    for (final tid in ids) {
+      final s = detailById[tid];
+      if (s == null) continue;
+      final sz = sizes[tid] ?? 0;
+      if (sz <= 0) continue;
+      rows.add(Song(
+        id: s.id,
+        name: s.name,
+        artist: s.artist,
+        album: s.album,
+        duration: s.duration,
+        src: s.src,
+        cover: s.cover,
+        ext: 'mp3',
+        bytes: sz,
+        sizeText: fmtSize(sz),
+      ));
+    }
+    return keepDownloadable(rows);
+  }
+}

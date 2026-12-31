@@ -9,6 +9,7 @@ import 'favorites.dart';
 import 'player.dart';
 import 'recent_searches.dart';
 import 'download_manager.dart';
+import 'home_feed.dart';
 import 'search_engine.dart';
 import 'sources/http_session.dart';
 import 'updater.dart';
@@ -18,6 +19,7 @@ class AppServices {
   late final SearchEngine engine = SearchEngine(session: session);
   late final DownloadManager downloads = DownloadManager(session: session);
   late final HubPlayer hub = HubPlayer(downloads: downloads);
+  late final HomeFeed homeFeed = HomeFeed(session: session);
   final FavoritesStore favorites = FavoritesStore();
   final RecentSearches recent = RecentSearches();
   late final CoverCache covers = CoverCache(session);
@@ -27,6 +29,7 @@ class AppServices {
     hub.dispose();
     downloads.dispose();
     engine.dispose();
+    homeFeed.dispose();
     favorites.dispose();
     recent.dispose();
     updater.dispose();
