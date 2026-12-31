@@ -349,39 +349,72 @@ class _PlayerPageState extends State<PlayerPage> {
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: Column(
             children: [
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 7),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 12),
-                  activeTrackColor: HubColors.barFill,
-                  inactiveTrackColor: HubColors.barTrack,
-                  thumbColor: HubColors.txt,
-                  overlayColor: HubColors.bgHover,
-                ),
-                child: Slider(
-                  value: v,
-                  onChanged: dur.inMilliseconds <= 0
-                      ? null
-                      : (x) => setState(() {
-                            _dragging = true;
-                            _dragValue = x;
-                          }),
-                  onChangeEnd: (x) {
-                    hub.seekTo(Duration(
-                        milliseconds: (x * dur.inMilliseconds).round()));
-                    setState(() {
-                      _dragging = false;
-                      _pendingSeek = x;
-                    });
-                    // 兜底清理：位置流异常追不上时 3 秒后交还显示权。
-                    Future.delayed(const Duration(seconds: 3), () {
-                      if (mounted && _pendingSeek == x) {
-                        setState(() => _pendingSeek = null);
-                      }
-                    });
+              SizedBox(
+                height: 48,
+                child: LayoutBuilder(
+                  builder: (context, c) {
+                    // Slider 轨道几何：左右各留 overlayRadius(12) 的边距。
+                    final thumbX = 12 + v * (c.maxWidth - 24);
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: [
+                        SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 4,
+                            // 缓冲时隐藏小圆点，由下面的小转圈代替（同一位置）。
+                            thumbShape: RoundSliderThumbShape(
+                                enabledThumbRadius: hub.buffering ? 0 : 7),
+                            overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12),
+                            activeTrackColor: HubColors.barFill,
+                            inactiveTrackColor: HubColors.barTrack,
+                            thumbColor: HubColors.txt,
+                            overlayColor: HubColors.bgHover,
+                          ),
+                          child: Slider(
+                            value: v,
+                            onChanged: dur.inMilliseconds <= 0
+                                ? null
+                                : (x) => setState(() {
+                                      _dragging = true;
+                                      _dragValue = x;
+                                    }),
+                            onChangeEnd: (x) {
+                              hub.seekTo(Duration(
+                                  milliseconds:
+                                      (x * dur.inMilliseconds).round()));
+                              setState(() {
+                                _dragging = false;
+                                _pendingSeek = x;
+                              });
+                              // 兜底清理：位置流异常追不上时 3 秒后交还显示权。
+                              Future.delayed(const Duration(seconds: 3), () {
+                                if (mounted && _pendingSeek == x) {
+                                  setState(() => _pendingSeek = null);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        // 缓冲指示放在进度条小点上（大播放键不再套转圈）。
+                        if (hub.buffering)
+                          Positioned(
+                            left: thumbX - 8,
+                            top: 16,
+                            child: const IgnorePointer(
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: HubColors.txt,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
                   },
                 ),
               ),
@@ -800,38 +833,26 @@ class _PlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 正常播放器口径：缓冲时按钮里的播放/暂停图标不变，外圈转缓冲弧。
+    // 缓冲转圈画在进度条小点上，大按钮只保留播放/暂停图标，不再套外圈。
     return GestureDetector(
       onTap: hub.current == null ? null : hub.toggle,
       child: SizedBox(
         width: 78,
         height: 78,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 68,
-              height: 68,
-              decoration: const BoxDecoration(
-                color: HubColors.txt,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: HubColors.onAccent,
-                size: 34,
-              ),
+        child: Center(
+          child: Container(
+            width: 68,
+            height: 68,
+            decoration: const BoxDecoration(
+              color: HubColors.txt,
+              shape: BoxShape.circle,
             ),
-            if (hub.buffering)
-              const SizedBox(
-                width: 78,
-                height: 78,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: HubColors.txt,
-                ),
-              ),
-          ],
+            child: Icon(
+              hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: HubColors.onAccent,
+              size: 34,
+            ),
+          ),
         ),
       ),
     );
