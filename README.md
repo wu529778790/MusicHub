@@ -46,14 +46,14 @@
 
 ```
 lib/
-  core/            纯 Dart，零 Flutter 依赖，全部有单测（对应旧版"离线可测"层）
+  core/            纯 Dart，零 Flutter 依赖，全部有单测
     song.dart            歌曲模型（源协议 JSON ↔ 壳子）
     source_client.dart   HTTP 源协议客户端（docs/源协议草案.md v0.2，抽离时启用）
     downloader.dart      分片下载引擎（1MB 分片 / 断点续传 / Range 起点校验）
     heuristics.dart      试听片段判据 / 下载可行性过滤
     lyrics.dart          .lrc / .lrcx（逐字标签旁车）文本处理
     crypto/              加密层（金标向量锁死）：kuwo_des / netease_weapi + 共用大数工具
-    sources/             内置四源（自旧版 Leno 移植，真接口已验证）
+    sources/             内置四源（真接口已验证）
       registry.dart        MusicSource 接口 + 注册表（抽离的"缝"：换远程适配即可）
       http_session.dart    共享 HTTP 会话（TLS 关闭校验收口在此）+ 尺寸/后缀工具
       kugou_source.dart    酷狗（免签名三档 + Res 母带 + CDN key）
@@ -64,7 +64,7 @@ lib/
       *_lyric.dart         歌词四模块（酷我 xor+zlib+gb18030 / 网易 weapi 并行 / 酷狗 krcs / QQ fcg）
     updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 唤起安装器）
   ui/
-    theme.dart           设计系统令牌（汽水音乐式中性深灰，自旧版 ui_theme.leno 移植）
+    theme.dart           设计系统令牌（汽水音乐式中性深灰）
     update_dialog.dart   启动更新弹窗（发现新版本 → 一键升级 → 自动唤起安装器）
   main.dart        应用壳子（底部导航 搜索/收藏/下载/设置 + 迷你播放条）
 ```
@@ -73,12 +73,12 @@ lib/
 源服务，且个人使用无需部署）；实现严格按 `MusicSource` 接口写在注册表里 ——
 这就是将来抽成 TVBox/lx-source 式独立源的"缝"：届时把实现搬出仓库、注册表换
 成 `source_client.dart` 的远程适配，壳子零改动。加密算法（酷我 DES 变体 /
-weapi / QIMEI RSA）全部带旧版金标向量测试，逐字节对齐。
+weapi / QIMEI RSA）全部带金标向量测试，逐字节对齐。
 
 **真接口冒烟**：`dart run tools/smoke_sources.dart [kugou|kuwo|netease|qq] [关键词]`
 —— 搜索 → 取直链 → 封面 → 歌词一条龙（开发期手动跑，不进回归）。
 
-**保留的踩坑口径**（旧版沉淀，移植时别删）：
+**保留的踩坑口径**：
 - 试听片段判据：码率 < 5.5KB/s（无损 < 20KB/s）且时长 ≥ 60s
 - 下载顺序追加写、文件前缀自洽 ⇒ 边下边播的前提
 - Range 起点不符 / 服务端无视 Range ⇒ 拒绝追加，防重复前缀
@@ -92,6 +92,3 @@ flutter test          # core 层单测（本地起假源服务/假 CDN，离线�
 flutter analyze
 flutter run           # android / macos / windows
 ```
-
-> 本仓库 2026-12-30 用 Flutter 重起：旧 LenoLang 实现已删除（git 历史已丢弃，
-> 无法从历史找回），从此全新开始。

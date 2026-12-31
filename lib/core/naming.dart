@@ -1,6 +1,6 @@
-/// 命名层 —— 旧版 dl_naming.leno + kuwo_core.sanitizefilename 的 Dart 移植。
+/// 命名层 —— 下载文件名生成与消毒。
 ///
-/// 歌名/歌手来自不可信远端，落盘前必须消毒（旧版 2026-12-29 加固的六类边界全保留）：
+/// 歌名/歌手来自不可信远端，落盘前必须消毒（2026-12-29 加固的六类边界全保留）：
 ///   ① Windows 非法字符 `\ / : * ? " < > |` → `_`
 ///   ② 控制字符（0x00–0x1F、0x7F）→ `_`
 ///   ③ 去首尾空白与尾部点（Windows 会静默吃掉尾点，写名与实名不一致）
@@ -16,7 +16,7 @@ const int kMaxFilenameBytes = 120;
 final RegExp _reservedDevice =
     RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$', caseSensitive: false);
 
-/// 文件名消毒（与 legacy test_filename.leno 全量用例同口径）。
+/// 文件名消毒。
 String sanitizeFilename(String raw) {
   // ① + ② 非法字符与控制字符 → "_"
   final buf = StringBuffer();
@@ -79,7 +79,7 @@ String _clampBytes(String s) {
 }
 
 /// 歌曲行 → 消毒基名（音频与歌词共用）：`歌名 - 歌手`，歌手为空也保留 " - "
-/// （与旧版 player 拆文件名的口径一致）。`order` = 'name_artist'（默认）或
+/// 。`order` = 'name_artist'（默认）或
 /// 'artist_name'，脏值一律回落默认。
 String songBaseName(Song song, {String order = 'name_artist'}) {
   final name = song.name;
@@ -88,7 +88,7 @@ String songBaseName(Song song, {String order = 'name_artist'}) {
   return sanitizeFilename(label);
 }
 
-/// 落盘文件名：`歌名 - 歌手.ext`；ext 缺省回退 'flac'（legacy kuwo_core.extension 口径）。
+/// 落盘文件名：`歌名 - 歌手.ext`；ext 缺省回退 'flac'。
 String songFilename(Song song, {String order = 'name_artist'}) {
   final ext = song.ext.isEmpty ? 'flac' : song.ext;
   return '${songBaseName(song, order: order)}.$ext';

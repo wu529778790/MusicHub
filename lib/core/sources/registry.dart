@@ -1,4 +1,4 @@
-/// 音源接口 + 注册表 —— 旧版 music_source.leno 抽象的 Dart 版。
+/// 音源接口 + 注册表。
 ///
 /// 这就是留给将来抽离的"缝"：壳子（引擎/播放器/UI）只认 MusicSource 与注册表；
 /// 现在的实现是内置各平台 API；以后要抽成 TVBox/lx-source 式的独立源，
@@ -45,10 +45,10 @@ List<MusicSource> _registry() => [
       QqSource(),
     ];
 
-/// 全部内置源（顺序 = 旧版 GUI 勾选顺序）。
+/// 全部内置源。
 List<MusicSource> allSources() => _registry();
 
-/// id → 源；不认识返回 null（壳子按"未知源"报错，不再像旧版那样静默当 kuwo ✗）。
+/// id → 源；不认识返回 null（壳子按"未知源"报错）。
 MusicSource? sourceById(String id) {
   for (final s in allSources()) {
     if (s.id == id) return s;

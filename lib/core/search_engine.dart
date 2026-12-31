@@ -1,8 +1,8 @@
-/// 搜索引擎 —— 旧版 dl_engine 阶段 A/B（搜索 → 探测 → 过滤）的 Dart 移植。
+/// 搜索引擎 —— 阶段 A/B（搜索 → 探测 → 过滤）。
 ///
 /// 口径：
 ///   · 阶段 A 并发跑全部源，每源独立超时（searchTimeoutMs）；异常按源收集成错误块，
-///     不影响别的源（旧版"一个源挂了整批空"的教训）。
+///     不影响别的源（"一个源挂了整批空"的教训）。
 ///   · 阶段 B 只对 canProbe 的源、缺直链/缺体积（或 probeAlways）的行探测；
 ///     8 路并发，单行超时取 min(probeTimeoutMs, 剩余总预算) 逐行夹紧；
 ///     同一源连续疑似超时达到阈值即熔断本批剩余同源行（probe_policy 口径）。
@@ -90,7 +90,7 @@ class SearchEngine extends ChangeNotifier {
   /// 网络可达性探测（可注入单测）；默认请求网易首页，失败/超时即视为离线。
   final Future<bool> Function()? offlineProbe;
 
-  /// 阶段 B 并发度（legacy probe_policy 同款 8 路）。
+  /// 阶段 B 并发度。
   int probeConcurrency = 8;
 
   /// 同一源连续疑似超时多少次即熔断（本批跳过该源）。

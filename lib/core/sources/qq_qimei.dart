@@ -1,6 +1,6 @@
-/// QQ 音乐设备指纹（QIMEI36）注册 —— 旧版 qq_crypto.leno 的移植。
+/// QQ 音乐设备指纹（QIMEI36）注册。
 ///
-/// 为什么非要有它（旧版实测）：musicu.fcg 必须带有效 QIMEI36 才给数据 ——
+/// 为什么非要有它（真接口实测）：musicu.fcg 必须带有效 QIMEI36 才给数据 ——
 /// 带：35 KB 真结果；不带：2.2 KB 空壳。上游公开兜底值多人共用会被限流。
 ///
 /// 注册协议三步（材料来自 musicdl qqutils.py，全是公开值）：
@@ -8,7 +8,7 @@
 ///   ② key = base64(RSA_PKCS1v15(crypt_key))；params = base64(AES-128-CBC(key=crypt_key, iv=crypt_key, 指纹 JSON))
 ///   ③ sign = md5(key + params + ts*1000 + nonce + SECRET + extra)
 ///      请求头再带 md5(盐 + ts) 的 sign —— ⚠ 盐已含 appid 前缀，别再拼一次
-///      （旧版踩过的坑：多拼 ⇒ -30000 鉴权失败 ⇒ 注册永远失败 ⇒ 搜索长期 0 条）
+///      （踩过的坑：多拼 ⇒ -30000 鉴权失败 ⇒ 注册永远失败 ⇒ 搜索长期 0 条）
 library;
 
 import 'dart:convert';
@@ -121,7 +121,7 @@ String randomBeacon() {
   return out.toString();
 }
 
-/// 设备指纹 JSON（一致的现代 vivo 档案 + 动态 oz/oo —— 旧版 12-28 修好后实测能注册）。
+/// 设备指纹 JSON（一致的现代 vivo 档案 + 动态 oz/oo —— 实测能注册）。
 String payloadJson() {
   final androidId = _randStr(16, _hexChars);
   final oz = aesB64Iv(androidId, _deviceTokenKey, _deviceTokenIv);
@@ -160,7 +160,7 @@ Future<String> registerQimei(HttpSession c) async {
   final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000; // 墙钟秒（不是单调毫秒）
   final rsah = rsaPkcs1(cryptkey);
   if (rsah == null) return '';
-  // key = base64(hex 解码后的原始 128 字节)（旧版 from_bytes(hex_to_bytes(rsah)) 口径）
+  // key = base64(hex 解码后的原始 128 字节)
   final keyBytes = <int>[];
   for (var i = 0; i + 1 < rsah.length; i += 2) {
     keyBytes.add(int.parse(rsah.substring(i, i + 2), radix: 16));

@@ -1,4 +1,4 @@
-/// 酷我官方接口的 DES 变体（encryptquery）—— 旧版 kuwo_des.leno 的逐位移植。
+/// 酷我官方接口的 DES 变体（encryptquery）。
 ///
 /// 这不是标准 DES —— 是酷我用的"小端位序"变体，两点与标准 DES 不同：
 ///   ① 密钥按小端解释（little-endian 合成 64 位），位序整体镜像；

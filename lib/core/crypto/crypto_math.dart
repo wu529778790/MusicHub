@@ -1,4 +1,4 @@
-/// 大整数工具 —— 旧版 crypto_math.leno 的移植（与 netease/qq 加密共用）。
+/// 大整数工具（与 netease/qq 加密共用）。
 ///
 /// Dart 的 BigInt 是任意精度，1024 位 RSA 模幂直接 `modPow` 即可。
 library;

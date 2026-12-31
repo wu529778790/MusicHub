@@ -1,9 +1,9 @@
-/// 共享 HTTP 会话 —— 旧版 WebNet + net_policy.leno 的 Dart 等价物。
+/// 共享 HTTP 会话。
 ///
 /// 口径：
-///   · TLS 证书校验**默认关闭**（旧版 net_policy.platform 的现实妥协：部分平台接口
+///   · TLS 证书校验**默认关闭**（现实妥协：部分平台接口
 ///     与第三方 CDN 证书链不完整，schannel/libcurl 都得过且过）—— 收口在唯一出口；
-///   · 每个请求可带覆盖头表（旧版 replaceHeaders 的头表污染问题在此根治：
+///   · 每个请求可带覆盖头表（共享可变头表的污染问题在此根治：
 ///     不再共享可变头表，调用方按请求传头）；
 ///   · 302 只读 Location 的场景用 `followRedirects: false`（baka meting 探直链）。
 library;
@@ -91,7 +91,7 @@ bool httpUrlOk(String u) {
   return true;
 }
 
-/// 字节 → "13.66 MB"（旧版 fmtsize 同口径）。
+/// 字节 → "13.66 MB"。
 String fmtSize(int nbytes) {
   if (nbytes <= 0) return '';
   String fixed2(int unit, String suffix) {

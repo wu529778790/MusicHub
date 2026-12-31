@@ -26,7 +26,7 @@ class HomeCacheData {
   final List<Song> hotSongs;
   final List<PlaylistCard> charts;
 
-  /// 写入时间；旧版缓存文件没有该字段时为 null（视为已过期，会刷新一次）。
+  /// 写入时间；旧版本缓存文件没有该字段时为 null（视为已过期，会刷新一次）。
   final DateTime? savedAt;
 
   /// “今日推荐”有效期：默认 24 小时内直接用缓存，不再请求网易随机推荐。

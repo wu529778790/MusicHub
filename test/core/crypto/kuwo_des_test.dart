@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musichub/core/crypto/kuwo_des.dart';
 
 void main() {
-  group('kuwo_des 金标向量（旧版 kuwo_des.leno 逐字节校验）', () {
+  group('kuwo_des 金标向量', () {
     test('"A" → lRB6F4cFq24=', () {
       expect(encryptQuery('A'), 'lRB6F4cFq24=');
     });

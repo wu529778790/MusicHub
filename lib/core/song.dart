@@ -1,6 +1,6 @@
 /// 歌曲行 —— 与 HTTP 源协议（docs/源协议草案.md）的字段一一对应。
 ///
-/// 旧版对应关系：Leno 行协议 11 段（songrow.leno）→ struct。
+/// 对应源协议 11 段行格式 → struct。
 /// `src` 在壳子侧会被改写成命名空间 id（`remote:<base>:<id>`），见 source_client.dart。
 class Song {
   final String id;

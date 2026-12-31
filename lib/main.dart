@@ -20,7 +20,7 @@ Future<void> main() async {
 }
 
 /// 服务容器挂在 App 生命周期上：搜索/下载/播放/收藏跨页共享，
-/// 切 Tab 不丢状态（旧版挂在 SearchPage State 里，页面一换播放就断）。
+/// 切 Tab 不丢状态。
 class MusicHubApp extends StatefulWidget {
   const MusicHubApp({super.key});
 

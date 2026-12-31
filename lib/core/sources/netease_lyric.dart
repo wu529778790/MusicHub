@@ -1,4 +1,4 @@
-/// 网易云歌词 —— 旧版 netease_lyric.leno 的移植。
+/// 网易云歌词（weapi 并行拉取）。
 ///
 /// 接口：POST /weapi/song/lyric。lrc.lyric = 原文、tlyric.lyric = 译文（单独一份）⇒
 /// 要自己按时间戳并行（同一时间戳两行，落盘形态与酷我一致）。

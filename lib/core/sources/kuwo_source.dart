@@ -1,4 +1,4 @@
-/// 酷我音乐源 —— 旧版 kuwo_core.leno 的移植。
+/// 酷我音乐源（signed 4 通道 + DES 兜底 + 直链魔数校验）。
 ///
 /// 取直链三级：官方 nmobi signed（4 条 client source 依次试）→ 旧 DES 接口兜底 →
 /// 第三方聚合（nxinxz → haitangw）。

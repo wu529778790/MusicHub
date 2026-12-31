@@ -1,4 +1,4 @@
-/// 网易云音乐源 —— 旧版 netease_core.leno 的移植。
+/// 网易云音乐源（weapi 搜索/批量直链/封面）。
 ///
 /// 实测口径（别丢）：
 ///   · 搜索用老路径 /weapi/search/get（新版 cloudsearch 回 50000005）；

@@ -1,4 +1,4 @@
-/// QQ 音乐源 —— 旧版 qq_core.leno 的移植。
+/// QQ 音乐源（musicu.fcg + QIMEI36 + vkey 逐级回落）。
 ///
 /// 复合 id：`<songmid>#<前缀>`（F000=flac / A000=ape / M800=320k / O600=192ogg / M500=128k）。
 /// 取直链时"歌 + 档"缺一不可，引擎只把 id 原样传回来 ⇒ 复合。
@@ -219,7 +219,7 @@ class QqSource implements MusicSource {
         if (fb.isNotEmpty) return fb;
       }
       // 空结果一律重注册 q36：注册偶发失败会回落多人共用的兜底值 ⇒ 被限流成空壳
-      //（旧版只在 2001 时刷新；实测注册仅 ~400ms，每次刷更稳）
+      //（实测注册仅 ~400ms，每次刷更稳）
       _cachedQ36 = '';
       await _ensureQ36(c);
       await Future<void>.delayed(wait);

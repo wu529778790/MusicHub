@@ -1,6 +1,6 @@
 /// HTTP 源协议客户端（docs/源协议草案.md v0.2）——壳子唯一内置的取数通道。
 ///
-/// 口径沿旧版 music_source.leno（2026-12-29 定稿）：
+/// 口径（docs/源协议草案.md v0.2 · 2026-12-29 定稿）：
 ///   · 基址/响应里的 url / cover 只收 http:// https://（httpUrlOk 白名单）；
 ///   · /info 超时 3s；超时值钳位 1s..120s（脏值回落默认）；
 ///   · id 命名空间 = `remote:<base>:<id>`，接口请求里的 src 传服务端自报 id；
@@ -50,7 +50,7 @@ int clampTimeoutMs(int v, int dflt) {
 
 // ==================== 数据 ====================
 
-/// /info 里的一条源描述（能力位语义与旧版 MusicSource 一致）。
+/// /info 里的一条源描述（能力位语义与内置 MusicSource 一致）。
 class RemoteSourceInfo {
   final String id;
   final String name;

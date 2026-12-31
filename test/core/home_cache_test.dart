@@ -56,11 +56,11 @@ void main() {
     await File('${dir.path}/musichub_home_cache.json').writeAsString('oops');
     expect(await store.load(), isNull);
 
-    // 旧版缓存文件没有 savedAt：视为过期，触发一次刷新
+    // 旧版本缓存文件没有 savedAt：视为过期，触发一次刷新
     await File('${dir.path}/musichub_home_cache.json').writeAsString(
         '{"version":1,"playlists":[],"hotSongs":[{"id":"a","name":"歌","src":"x"}]}');
-    final legacy = await store.load();
-    expect(legacy!.savedAt, isNull);
-    expect(legacy.isFresh(), isFalse);
+    final oldFormat = await store.load();
+    expect(oldFormat!.savedAt, isNull);
+    expect(oldFormat.isFresh(), isFalse);
   });
 }

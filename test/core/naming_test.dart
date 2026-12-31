@@ -3,7 +3,7 @@ import 'package:musichub/core/naming.dart';
 import 'package:musichub/core/song.dart';
 
 void main() {
-  group('sanitizeFilename（legacy test_filename.leno 全量用例）', () {
+  group('sanitizeFilename 全量用例', () {
     test('① Windows 非法字符 → "_"', () {
       expect(sanitizeFilename(r'a/b\c:d*e?f"g<h>i|j'),
           'a_b_c_d_e_f_g_h_i_j');
@@ -68,13 +68,13 @@ void main() {
       expect(songFilename(s, order: 'artist_name'), '周杰伦 - 晴天.flac');
     });
 
-    test('歌手为空也保留 " - "（消毒剥掉尾部空格，legacy 同口径）', () {
+    test('歌手为空也保留 " - "（消毒剥掉尾部空格）', () {
       final s = const Song(id: '1', name: '夜曲', artist: '', ext: 'mp3');
       expect(songBaseName(s), '夜曲 -');
       expect(songFilename(s), '夜曲 -.mp3');
     });
 
-    test('ext 缺省回退 flac（legacy kuwo_core.extension 口径）', () {
+    test('ext 缺省回退 flac', () {
       final s = const Song(id: '1', name: '晴天', artist: '周杰伦');
       expect(songFilename(s), '晴天 - 周杰伦.flac');
     });

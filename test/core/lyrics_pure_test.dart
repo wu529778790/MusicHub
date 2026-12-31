@@ -32,7 +32,7 @@ void main() {
       const text = '[00:01.00]原文一\r\n/[00:01.00]<0,0>译文一\r\n[00:02.00]原文二';
       expect(filterLrcx(text, 'both'), text);
       expect(filterLrcx(text, 'orig'), '[00:01.00]原文一\r\n[00:02.00]原文二\r\n');
-      // trans 只留译文并剥逐字标签（保留 / 前缀与时间戳，与旧版 strip_angle 口径一致）；
+      // trans 只留译文并剥逐字标签（保留 / 前缀与时间戳）；
       // 没有译文行 ⇒ 原样返回
       expect(filterLrcx(text, 'trans'), '/[00:01.00]译文一\r\n');
       expect(filterLrcx('[00:01.00]abc', 'trans'), '[00:01.00]abc');

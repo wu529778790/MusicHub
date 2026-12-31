@@ -1,6 +1,6 @@
-/// 第三方聚合接口取直链 —— 旧版 thirdparty.leno 的移植。
+/// 第三方聚合接口取直链。
 ///
-/// 为什么需要它（旧版实测口径）：官方接口未登录/未开会员拿不到无损 ——
+/// 为什么需要它（真接口实测口径）：官方接口未登录/未开会员拿不到无损 ——
 /// 网易只有 320k mp3、QQ F000 purl 为空、酷狗付费曲 status=2；
 /// "上游能拿到 flac" 靠的全是第三方聚合接口。
 ///
@@ -16,7 +16,7 @@ import 'http_session.dart';
 const String _ua =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 
-// 网易档位（字符串，不是 999 —— 旧版实测 level=999 会被回 40012）
+// 网易档位（字符串，不是 999 —— 实测 level=999 会被回 40012）
 const List<String> kNeteaseLevels = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard'];
 // QQ vkeys 档位，从高到低（14 = 臻品母带2.0）
 const List<int> kQqQualities = [14, 13, 12, 11, 10, 9];
@@ -179,7 +179,7 @@ String parseHaitangw(String body) {
   }
 }
 
-/// "52.83MB"/"0.92MB"/"75.62MB" → 字节数（旧版 vkeyssizebytes 口径：十进制单位）。
+/// "52.83MB"/"0.92MB"/"75.62MB" → 字节数（十进制单位）。
 int sizeTextToBytes(String s) {
   final t = s.trim().toLowerCase();
   final num = double.tryParse(t.replaceAll(RegExp('(mb|kb|gb)'), '').trim());

@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musichub/core/probe_policy.dart';
 
 void main() {
-  group('probe_policy（legacy probe_policy.leno 口径）', () {
+  group('probe_policy', () {
     test('单次耗时 ≥ 90% 超时 ⇒ 计入连续慢', () {
       final st = ProbeState();
       noteSlow(st, 'tp', 900, 1000, 3);

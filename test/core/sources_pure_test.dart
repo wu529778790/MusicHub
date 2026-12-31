@@ -7,7 +7,7 @@ import 'package:musichub/core/sources/thirdparty.dart';
 
 void main() {
   group('http_session 工具', () {
-    test('fmtSize 与旧版口径一致', () {
+    test('fmtSize 口径', () {
       expect(fmtSize(0), '');
       expect(fmtSize(1536), '1 KB');
       expect(fmtSize(33659290), '32.10 MB'); // 3365929000 ~/ 1048576 = 3210
@@ -58,7 +58,7 @@ void main() {
     });
     test('extractUrlFromMobi 截断到 \$ 与空格', () {
       const body = 'format=flac\n bitrate=2000\n url=http://kw-er.kuwo.cn/x.flac?bitrate\$2000&format\$flac\n';
-      // 旧版闭区间 slice(0, cut-1) = Dart substring(0, cut) ⇒ 保留到 \$ 前（含 '?bitrate'）
+      // 闭区间 slice(0, cut-1) = Dart substring(0, cut) ⇒ 保留到 \$ 前（含 '?bitrate'）
       expect(extractUrlFromMobi(body), 'http://kw-er.kuwo.cn/x.flac?bitrate');
     });
     test('playableFormat 挡加密容器', () {

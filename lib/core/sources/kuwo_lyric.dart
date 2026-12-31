@@ -1,4 +1,4 @@
-/// 酷我歌词 —— 旧版 kuwo_lyric.leno 的移植。
+/// 酷我歌词（xor+zlib+gb18030 解码）。
 ///
 /// 流程：拼参数 → base64(逐字节异或 "yeelion") → GET newlyric.lrc → 解码。
 /// 响应："tp=content\r\n...\r\n\r\n" + zlib(gb18030 的 LRC 文本)。
