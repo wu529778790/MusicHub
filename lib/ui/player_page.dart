@@ -63,6 +63,40 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 刚松手的 seek 目标（占显示位直到 positionStream 追上，避免跳回旧位置）。
   double? _pendingSeek;
 
+  // ---- 下滑收起播放页 ----
+  double _dismissOffset = 0;
+  bool _dismissDragging = false;
+
+  void _onDismissDragStart(DragStartDetails _) {
+    setState(() => _dismissDragging = true);
+  }
+
+  void _onDismissDragUpdate(DragUpdateDetails d) {
+    final next = (_dismissOffset + d.delta.dy).clamp(0.0, 2000.0);
+    if (next != _dismissOffset) setState(() => _dismissOffset = next);
+  }
+
+  void _onDismissDragEnd(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0;
+    if (_dismissOffset > 110 || v > 700) {
+      _dismissDragging = false;
+      // 路由自带的底部滑出反放动画会接着当前位置往下走。
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _dismissDragging = false;
+      _dismissOffset = 0;
+    });
+  }
+
+  void _onDismissDragCancel() {
+    setState(() {
+      _dismissDragging = false;
+      _dismissOffset = 0;
+    });
+  }
+
   @override
   void dispose() {
     _lyricCtl.dispose();
@@ -76,31 +110,50 @@ class _PlayerPageState extends State<PlayerPage> {
     final s = widget.services;
     return Scaffold(
       backgroundColor: HubColors.bg,
-      body: SafeArea(
-        child: ListenableBuilder(
-          // hub：歌/播放态；favorites：爱心实心态；downloads：下载本曲按钮状态。
-          listenable: Listenable.merge([s.hub, s.favorites, s.downloads]),
-          builder: (context, _) {
-            final hub = s.hub;
-            final song = hub.current;
-            if (song != null && _songKey(song) != _lyricKey) {
-              _lyricKey = _songKey(song);
-              _lyricLines = const [];
-              _curLine.value = -1;
-              _lastScrollCur = -1;
-              _loadLyric(song);
-            }
-            return Column(
-              children: [
-                _head(),
-                _art(song),
-                _meta(song),
-                Expanded(child: _lyrics()),
-                _seek(hub),
-                _controls(hub, song),
-              ],
-            );
-          },
+      body: AnimatedContainer(
+        duration: _dismissDragging
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, _dismissOffset, 0),
+        child: SafeArea(
+          child: ListenableBuilder(
+            // hub：歌/播放态；favorites：爱心实心态；downloads：下载进度层。
+            listenable: Listenable.merge([s.hub, s.favorites, s.downloads]),
+            builder: (context, _) {
+              final hub = s.hub;
+              final song = hub.current;
+              if (song != null && _songKey(song) != _lyricKey) {
+                _lyricKey = _songKey(song);
+                _lyricLines = const [];
+                _curLine.value = -1;
+                _lastScrollCur = -1;
+                _loadLyric(song);
+              }
+              return Column(
+                children: [
+                  // 封面/标题区支持下滑收起（歌词区要纵向滚动，不抢手势）。
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragStart: _onDismissDragStart,
+                    onVerticalDragUpdate: _onDismissDragUpdate,
+                    onVerticalDragEnd: _onDismissDragEnd,
+                    onVerticalDragCancel: _onDismissDragCancel,
+                    child: Column(
+                      children: [
+                        _head(),
+                        _art(song),
+                        _meta(song),
+                      ],
+                    ),
+                  ),
+                  Expanded(child: _lyrics()),
+                  _seek(hub),
+                  _controls(hub, song),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
