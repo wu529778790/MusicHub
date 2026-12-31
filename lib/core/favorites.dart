@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'atomic_write.dart';
 import 'song.dart';
 
 class FavoritesStore extends ChangeNotifier {
@@ -56,8 +57,8 @@ class FavoritesStore extends ChangeNotifier {
   Future<void> _save() async {
     try {
       final f = await _file();
-      await f.writeAsString(
-          jsonEncode([for (final s in _byKey.values) s.toJson()]));
+      await atomicWriteString(
+          f, jsonEncode([for (final s in _byKey.values) s.toJson()]));
     } catch (e) {
       debugPrint('[Favorites] 保存失败：$e');
     }

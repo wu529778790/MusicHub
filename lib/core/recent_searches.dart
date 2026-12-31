@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'atomic_write.dart';
+
 class RecentSearches extends ChangeNotifier {
   List<String> _items = [];
   bool loaded = false;
@@ -58,7 +60,7 @@ class RecentSearches extends ChangeNotifier {
   Future<void> _save() async {
     try {
       final f = await _file();
-      await f.writeAsString(jsonEncode(_items));
+      await atomicWriteString(f, jsonEncode(_items));
     } catch (e) {
       debugPrint('[RecentSearches] 保存失败：$e');
     }

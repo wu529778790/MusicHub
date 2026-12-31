@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'atomic_write.dart';
 import 'song.dart';
 
 class PlaybackState {
@@ -103,7 +104,7 @@ class PlaybackStore {
     _writeChain = _writeChain.then((_) async {
       try {
         final f = await _file();
-        await f.writeAsString(jsonEncode(state.toJson()));
+        await atomicWriteString(f, jsonEncode(state.toJson()));
       } catch (e) {
         debugPrint('[PlaybackStore] 保存失败：$e');
       }

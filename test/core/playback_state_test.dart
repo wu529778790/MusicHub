@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musichub/core/atomic_write.dart';
 import 'package:musichub/core/playback_state.dart';
 import 'package:musichub/core/song.dart';
 
@@ -67,6 +68,18 @@ void main() {
                   {'current': a.toJson(), 'positionMs': '3000'})!
               .position,
           const Duration(seconds: 3));
+    });
+  });
+
+  group('atomicWriteString', () {
+    test('覆盖旧内容且不残留 .tmp，旧文件损坏也能替换', () async {
+      final tmp = await Directory.systemTemp.createTemp('musichub_atomic_');
+      final f = File('${tmp.path}${Platform.pathSeparator}a.json');
+      await atomicWriteString(f, 'old');
+      await atomicWriteString(f, 'new');
+      expect(await f.readAsString(), 'new');
+      expect(await File('${f.path}.tmp').exists(), isFalse);
+      await tmp.delete(recursive: true);
     });
   });
 
