@@ -63,7 +63,6 @@ class SearchPageState extends State<SearchPage> {
     // 引擎 query 自带 runId 作废旧轮，上一轮还在探测时点新词 = 直接切过去，
     // 不做 searching 防重入守卫（那会把探测期的点击静默吞掉）。
     widget.services.engine.query(kw);
-    widget.services.recent.add(kw);
   }
 
   @override
@@ -71,8 +70,8 @@ class SearchPageState extends State<SearchPage> {
     final engine = widget.services.engine;
     final s = widget.services;
     return ListenableBuilder(
-      listenable: Listenable.merge(
-          [engine, s.downloads, s.hub, s.recent, s.homeFeed]),
+      listenable:
+          Listenable.merge([engine, s.downloads, s.hub, s.homeFeed]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
         // 扁平化结果：不按源分组（用户只关心能不能听），同名词去重——
@@ -204,51 +203,16 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 首页内容：最近搜索 + 推荐歌单（真实接口）+ 热门新歌 + 热门歌手。
+  /// 首页内容：推荐歌单（真实接口）+ 热门新歌 + 热门歌手。
   Widget _home() {
     const singers = ['周杰伦', '林俊杰', '陈奕迅', '邓紫棋', '毛不易', '张学友', '朴树', '王菲'];
     final s = widget.services;
-    final recent = s.recent.items;
     final feed = s.homeFeed;
     final hot = feed.hotSongs;
     return ListView(
       padding: const EdgeInsets.fromLTRB(HubSpace.s4, HubSpace.s3, HubSpace.s4,
           120),
       children: [
-        if (recent.isNotEmpty) ...[
-          _sectionHead('最近搜索', onClear: () => s.recent.clear()),
-          Wrap(
-            spacing: HubSpace.s2,
-            runSpacing: HubSpace.s2,
-            children: [
-              for (final kw in recent)
-                GestureDetector(
-                  onTap: () => _searchKw(kw),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: HubColors.bgCard,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.history_rounded,
-                            size: 14, color: HubColors.txtDim),
-                        const SizedBox(width: 5),
-                        Text(kw,
-                            style: TextStyle(
-                                fontSize: HubFont.body,
-                                color: HubColors.txtHeader)),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: HubSpace.s4),
-        ],
         if (feed.playlists.isNotEmpty) ...[
           _sectionHead('推荐歌单'),
           _playlistGrid(feed.playlists),
@@ -295,26 +259,14 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _sectionHead(String title, {VoidCallback? onClear}) {
+  Widget _sectionHead(String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: HubSpace.s2),
-      child: Row(
-        children: [
-          Text(title,
-              style: TextStyle(
-                  fontSize: HubFont.title,
-                  fontWeight: FontWeight.w700,
-                  color: HubColors.txt)),
-          const Spacer(),
-          if (onClear != null)
-            GestureDetector(
-              onTap: onClear,
-              child: Text('清空',
-                  style: TextStyle(
-                      fontSize: HubFont.cap, color: HubColors.txtDim)),
-            ),
-        ],
-      ),
+      child: Text(title,
+          style: TextStyle(
+              fontSize: HubFont.title,
+              fontWeight: FontWeight.w700,
+              color: HubColors.txt)),
     );
   }
 

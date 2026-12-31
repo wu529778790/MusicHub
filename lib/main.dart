@@ -33,7 +33,6 @@ class _MusicHubAppState extends State<MusicHubApp> {
   void initState() {
     super.initState();
     _services.favorites.load();
-    _services.recent.load();
     _services.downloads.load();
     _services.hub.restore();
     _services.homeFeed.load();
