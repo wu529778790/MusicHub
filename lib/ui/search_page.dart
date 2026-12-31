@@ -371,28 +371,46 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 歌手入口：首字头像圆 + 名字。
+  /// 歌手入口：真实头像圆 + 名字（头像取不到时回退首字圆）。
   Widget _singerAvatar(String name) {
+    final s = widget.services;
+    Widget fallback() => Container(
+          width: 56,
+          height: 56,
+          decoration: const BoxDecoration(
+            color: HubColors.bgCard,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            name.characters.first,
+            style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: HubColors.txtHeader),
+          ),
+        );
     return GestureDetector(
       onTap: () => _searchKw(name),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: const BoxDecoration(
-              color: HubColors.bgCard,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              name.characters.first,
-              style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: HubColors.txtHeader),
-            ),
+          FutureBuilder<String>(
+            future: s.homeFeed.singerAvatar(name),
+            builder: (context, snap) {
+              final url = snap.data ?? '';
+              return ClipOval(
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: CoverImage(
+                    services: s,
+                    url: url,
+                    placeholder: fallback(),
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 5),
           SizedBox(

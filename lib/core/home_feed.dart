@@ -132,6 +132,21 @@ Map<String, Song> parseSongDetailMap(dynamic root) {
   return out;
 }
 
+/// 解析网易云歌手搜索响应 → 歌手头像 URL（200 档）；无结果返回空串。
+String parseSingerAvatar(dynamic root) {
+  if (root is! Map) return '';
+  final result = root['result'];
+  if (result is! Map) return '';
+  final artists = result['artists'];
+  if (artists is! List || artists.isEmpty) return '';
+  final a = artists.first;
+  if (a is! Map) return '';
+  var pic = asStr(a['picUrl']);
+  if (pic.isEmpty) pic = asStr(a['img1v1Url']);
+  if (pic.isEmpty) return '';
+  return coverWithSize(pic, 200);
+}
+
 /// 解析 /api/personalized/newsong 响应 → 歌曲行（封面取 picUrl，带 300 档）。
 List<Song> parseNewsongSongs(dynamic root) {
   if (root is! Map) return const [];
@@ -171,6 +186,30 @@ class HomeFeed extends ChangeNotifier {
   bool loaded = false;
 
   final Map<String, List<Song>> _playlistCache = {};
+
+  // 歌手头像（首次点名时才查，会话内缓存；空串=本会话不再重试）。
+  final Map<String, Future<String>> _avatarCache = {};
+
+  /// 歌手头像 URL（网易云歌手搜索 type=100 取 picUrl，200 档）。
+  /// 取不到返回空串，UI 回退首字头像。
+  Future<String> singerAvatar(String name) {
+    return _avatarCache.putIfAbsent(name, () async {
+      try {
+        final resp = await session.get(
+          '$_base/api/search/get/web?s=${Uri.encodeQueryComponent(name)}'
+          '&type=100&limit=1&offset=0',
+          headers: _headers,
+          timeout: const Duration(seconds: 8),
+        );
+        if (!resp.ok) return '';
+        final url = parseSingerAvatar(jsonDecode(resp.body));
+        return url;
+      } catch (e) {
+        debugPrint('[HomeFeed] 歌手头像加载失败 $name：$e');
+        return '';
+      }
+    });
+  }
 
   /// 首页数据加载（启动时调一次；失败的各板块保持空、界面自然隐藏）。
   Future<void> load({bool force = false}) async {

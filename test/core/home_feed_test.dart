@@ -91,6 +91,37 @@ void main() {
     });
   });
 
+  group('parseSingerAvatar', () {
+    test('取 picUrl 并补 200 档尺寸参数', () {
+      final root = {
+        'result': {
+          'artists': [
+            {
+              'name': '周杰伦',
+              'picUrl': 'https://p1.music.126.net/a.jpg',
+            },
+          ],
+        },
+      };
+      expect(parseSingerAvatar(root),
+          'https://p1.music.126.net/a.jpg?param=200y200');
+    });
+
+    test('picUrl 缺失回退 img1v1Url；无结果返回空串', () {
+      final root = {
+        'result': {
+          'artists': [
+            {'img1v1Url': 'https://p1.music.126.net/b.jpg'},
+          ],
+        },
+      };
+      expect(parseSingerAvatar(root),
+          'https://p1.music.126.net/b.jpg?param=200y200');
+      expect(parseSingerAvatar({'result': {'artists': []}}), '');
+      expect(parseSingerAvatar(null), '');
+    });
+  });
+
   group('parseNewsongSongs', () {
     test('取 song 字段 + 外层 picUrl 封面', () {
       final root = {
