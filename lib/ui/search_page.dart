@@ -28,9 +28,6 @@ class SearchPage extends StatefulWidget {
 class SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
 
-  /// 搜索中/探测中的源块在扁平列表里铺的骨架行数。
-  static const _skeletonRows = 4;
-
   /// 热门歌手（共 36 位，首屏横向条默认展示前 [_singersCollapsed] 位；
   /// 点「查看全部」展开为 6×6 网格正好铺满）。
   static const _allSingers = [
@@ -86,28 +83,38 @@ class SearchPageState extends State<SearchPage> {
           Listenable.merge([engine, s.downloads, s.hub, s.homeFeed]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
-        // 扁平化结果：不按源分组（用户只关心能不能听），同名词去重——
-        // 不同源搜到同一首歌只留一条，先到的源优先。只展示探测完（done）的块：
-        // 探测中的块行还没定稿（缺直链/可能是试听片段，收尾会被滤掉），提前
-        // 展示并可点击会出现「点了播失败、随后这行又消失」。未完成的块铺骨架。
+        // 逐行就绪：按源顺序把已就绪行扁平合并（同名词去重）；未定稿的行留在
+        // 自己源的位置当骨架（每源最多 2 行、全局最多 6 行），探测完一行出一行，
+        // 不再等整块探测预算结束才一次性出现。
         final songs = <Song>[];
-        final loadingBlocks = <SourceBlock>[];
+        final items = <Song?>[]; // null = 骨架行
         final seen = <String>{};
-        for (final b in atHome ? const <SourceBlock>[] : engine.blocks) {
-          if (b.phase != 'done') {
-            if (b.phase == 'searching' || b.phase == 'probing') {
-              loadingBlocks.add(b);
+        var skeletonBudget = 6;
+        var rawCount = 0;
+        if (!atHome) {
+          for (final b in engine.blocks) {
+            rawCount += b.rawCount;
+            if (b.phase == 'error') continue;
+            for (final r in b.readyRows) {
+              final k = '${r.name}|${r.artist}';
+              if (!seen.add(k)) continue;
+              songs.add(r);
+              items.add(r);
             }
-            continue;
-          }
-          for (final r in b.rows) {
-            final k = '${r.name}|${r.artist}';
-            if (seen.contains(k)) continue;
-            seen.add(k);
-            songs.add(r);
+            var p =
+                b.phase == 'searching' ? 2 : (b.pending > 2 ? 2 : b.pending);
+            while (p-- > 0 && skeletonBudget > 0) {
+              skeletonBudget--;
+              items.add(null);
+            }
           }
         }
-        final itemCount = songs.length + loadingBlocks.length * _skeletonRows;
+        final outcome = classifySearchOutcome(engine.blocks,
+            searching: engine.searching, hasResults: songs.isNotEmpty);
+        final failedNames = [
+          for (final b in engine.blocks)
+            if (b.phase == 'error') b.source.name,
+        ];
 
         return PopScope(
           // 结果页按系统返回键回首页，而不是直接退出 app。
@@ -118,20 +125,26 @@ class SearchPageState extends State<SearchPage> {
           child: Column(
             children: [
               _searchBar(),
+              // 搜索进行中的细进度条（不遮挡内容，结果照常往下滚）。
+              if (!atHome && engine.searching)
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  color: HubColors.txt,
+                  backgroundColor: HubColors.bgAlt,
+                ),
+              // 部分源挂了：不静默吞掉，明确说是谁没响应并给重试。
+              if (!atHome && !engine.searching && failedNames.isNotEmpty)
+                _sourceFailStrip(failedNames, songs.isNotEmpty),
               Expanded(
                 child: atHome
                     ? _home()
-                    : (songs.isEmpty &&
-                            loadingBlocks.isEmpty &&
-                            !engine.searching)
-                        ? _emptyResult(engine.keyword)
+                    : (items.isEmpty && !engine.searching)
+                        ? _resultEmpty(outcome, failedNames, rawCount)
                         : ListView.builder(
-                            itemCount: itemCount,
+                            itemCount: items.length,
                             itemBuilder: (context, i) {
-                              if (i >= songs.length) {
-                                return const SkeletonRow();
-                              }
-                              final row = songs[i];
+                              final row = items[i];
+                              if (row == null) return const SkeletonRow();
                               return SongTile(
                                 services: s,
                                 song: row,
@@ -150,25 +163,94 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _emptyResult(String kw) {
+  void _retry() {
+    final kw = widget.services.engine.keyword.trim();
+    if (kw.isNotEmpty) widget.services.engine.query(kw);
+  }
+
+  Widget _sourceFailStrip(List<String> failedNames, bool hasResults) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 2, 8, 2),
+      color: HubColors.bgAlt,
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off_rounded,
+              size: 14, color: HubColors.txtDim),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '${failedNames.join('、')} 没响应'
+              '${hasResults ? '，已显示其他音源的结果' : ''}',
+              style: const TextStyle(
+                  fontSize: HubFont.cap, color: HubColors.txtDim),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton(
+            onPressed: _retry,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: const Size(44, 32),
+            ),
+            child: const Text('重试'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resultEmpty(
+      SearchOutcome outcome, List<String> failedNames, int rawCount) {
+    final kw = widget.services.engine.keyword;
+    final String title;
+    final String desc;
+    final IconData icon;
+    switch (outcome) {
+      case SearchOutcome.allFailed:
+        icon = Icons.cloud_off_rounded;
+        title = '音源都连不上';
+        desc = '网络可能断了，或者几个音源同时超时。检查网络后再试一次';
+      case SearchOutcome.partialFailure:
+        icon = Icons.wifi_tethering_error_rounded;
+        title = '部分音源没响应，没找到「$kw」';
+        desc = '${failedNames.join('、')} 超时或出错；其他音源正常返回但没有可播结果';
+      case SearchOutcome.loading:
+      case SearchOutcome.results:
+      case SearchOutcome.empty:
+        icon = Icons.search_off_rounded;
+        if (rawCount > 0) {
+          title = '找到 $rawCount 首，但没有可播放的版本';
+          desc = '付费/会员与试听片段已自动过滤，换个歌名、加歌手名或试试其他版本';
+        } else {
+          title = '没有找到「$kw」';
+          desc = '换个歌名或歌手再试试，可能只是歌名写法不一样';
+        }
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 36),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.search_off_rounded,
-                size: 44, color: HubColors.txtDim),
+            Icon(icon, size: 44, color: HubColors.txtDim),
             const SizedBox(height: 12),
-            Text('没有找到「$kw」的可播放版本',
+            Text(title,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: HubFont.song, color: HubColors.txt)),
             const SizedBox(height: 8),
-            Text('付费/试听片段与无效结果已自动过滤，换个歌名或歌手再试试',
+            Text(desc,
                 textAlign: TextAlign.center,
                 style:
                     TextStyle(fontSize: HubFont.cap, color: HubColors.txtDim)),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: _retry,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('重试'),
+            ),
           ],
         ),
       ),

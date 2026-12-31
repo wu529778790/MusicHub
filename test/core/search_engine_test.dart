@@ -218,4 +218,113 @@ void main() {
     expect(eng.searching, isFalse);
     expect(eng.blocks.single.rows, hasLength(1));
   });
+
+  test('逐行就绪：慢探测不挡已就绪行，探测一行出一行', () async {
+    final rows = [row('1'), row('2')];
+    final eng1 = FakeSource(
+      id: 'p',
+      canProbe: true,
+      search: (kw, limit) async => rows,
+      probe: (c, r) async {
+        if (r.id == '1') {
+          return r.copyWith(url: 'https://x/1.mp3', bytes: 100);
+        }
+        await Future.delayed(const Duration(milliseconds: 200));
+        return r.copyWith(url: 'https://x/2.mp3', bytes: 200);
+      },
+    );
+    final eng = SearchEngine(session: HttpSession(), sources: [eng1])
+      ..probeConcurrency = 2;
+    final fut = eng.query('x');
+    await Future.delayed(const Duration(milliseconds: 80));
+    final b = eng.blocks.single;
+    expect(eng.searching, isTrue);
+    expect(b.phase, 'probing');
+    expect(b.readyRows.map((e) => e.id), ['1']); // 先就绪的先出
+    expect(b.rows, hasLength(2)); // 全量结果未定稿前仍保留
+    await fut;
+    expect(b.readyRows.map((e) => e.id).toSet(), {'1', '2'});
+    expect(b.rows, hasLength(2));
+    expect(b.pending, 0);
+  });
+
+  test('流水线：一个源搜索很慢，不阻塞另一个源的探测与就绪', () async {
+    final slow = FakeSource(
+      id: 'slow-search',
+      search: (kw, limit) async {
+        await Future.delayed(const Duration(milliseconds: 300));
+        return <Song>[];
+      },
+    );
+    final fast = FakeSource(
+      id: 'fast',
+      canProbe: true,
+      search: (kw, limit) async => [row('fast1')],
+      probe: (c, r) async =>
+          r.copyWith(url: 'https://x/f.mp3', bytes: 100),
+    );
+    final eng = SearchEngine(session: HttpSession(), sources: [slow, fast]);
+    final fut = eng.query('x');
+    await Future.delayed(const Duration(milliseconds: 120));
+    final fastBlock = eng.blocks.firstWhere((b) => b.source.id == 'fast');
+    expect(fastBlock.readyRows, hasLength(1));
+    expect(fastBlock.phase, 'done');
+    expect(eng.searching, isTrue); // 慢源还在搜
+    await fut;
+    expect(eng.searching, isFalse);
+  });
+
+  test('probeAlways 探测失败时保留原可播行（网易 320k 兜底）', () async {
+    final src = FakeSource(
+      id: 'n',
+      canProbe: true,
+      probeAlways: true,
+      search: (kw, limit) async =>
+          [row('1', url: 'https://x/1.mp3', bytes: 100)],
+      probe: (c, r) async {
+        await Future.delayed(const Duration(milliseconds: 150));
+        throw Exception('第三方挂了');
+      },
+    );
+    final eng = SearchEngine(session: HttpSession(), sources: [src]);
+    final fut = eng.query('x');
+    await Future.delayed(const Duration(milliseconds: 60));
+    // 探测还没结束前先不出（避免一会儿 MP3 一会儿 FLAC 的跳变）
+    expect(eng.blocks.single.readyRows, isEmpty);
+    await fut;
+    expect(eng.blocks.single.phase, 'done');
+    expect(eng.blocks.single.rows, hasLength(1));
+    expect(eng.blocks.single.readyRows, hasLength(1));
+  });
+
+  test('空态分类：无结果 / 部分失败 / 全失败', () {
+    SourceBlock b(String id, String phase) =>
+        SourceBlock(FakeSource(id: id))..phase = phase;
+
+    expect(
+      classifySearchOutcome([b('a', 'done'), b('b', 'done')],
+          searching: false, hasResults: false),
+      SearchOutcome.empty,
+    );
+    expect(
+      classifySearchOutcome([b('a', 'done'), b('b', 'error')],
+          searching: false, hasResults: false),
+      SearchOutcome.partialFailure,
+    );
+    expect(
+      classifySearchOutcome([b('a', 'error'), b('b', 'error')],
+          searching: false, hasResults: false),
+      SearchOutcome.allFailed,
+    );
+    expect(
+      classifySearchOutcome([b('a', 'error')],
+          searching: true, hasResults: false),
+      SearchOutcome.loading,
+    );
+    expect(
+      classifySearchOutcome([b('a', 'done')],
+          searching: true, hasResults: true),
+      SearchOutcome.results,
+    );
+  });
 }

@@ -71,17 +71,17 @@ bool isCompleteFileSize(int actual, int expected) {
   return (actual - expected).abs() <= 16 * 1024;
 }
 
+/// 单行是否可播：有体积（拿得到直链）且不是试听片段。
+bool isPlayableRow(Song r) {
+  if (!r.hasSize) return false;
+  return !isTrialClip(
+    durationSeconds: parseDurationSeconds(r.duration),
+    bytes: r.bytes,
+    ext: r.ext,
+  );
+}
+
 /// 收尾：没有体积（= 拿不到直链）与试听片段的行不入表。
 List<Song> keepDownloadable(Iterable<Song> rows) {
-  return rows.where((r) {
-    if (!r.hasSize) return false;
-    if (isTrialClip(
-      durationSeconds: parseDurationSeconds(r.duration),
-      bytes: r.bytes,
-      ext: r.ext,
-    )) {
-      return false;
-    }
-    return true;
-  }).toList();
+  return rows.where(isPlayableRow).toList();
 }
