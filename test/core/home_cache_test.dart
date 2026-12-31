@@ -36,11 +36,21 @@ void main() {
     final got = await store.load();
     expect(got, isNotNull);
     expect(got!.playlists.single.title, '粤语女声');
+    expect(got.isFresh(), isTrue);
+    expect(got.isFresh(now: DateTime.now().add(const Duration(hours: 25))),
+        isFalse);
     expect(got.playlists.single.metaText, '98 首 · 1 亿 播放');
     expect(got.hotSongs.single.name, '晴天');
     expect(got.hotSongs.single.src, 'netease');
 
     await File('${dir.path}/musichub_home_cache.json').writeAsString('oops');
     expect(await store.load(), isNull);
+
+    // 旧版缓存文件没有 savedAt：视为过期，触发一次刷新
+    await File('${dir.path}/musichub_home_cache.json').writeAsString(
+        '{"version":1,"playlists":[],"hotSongs":[{"id":"a","name":"歌","src":"x"}]}');
+    final legacy = await store.load();
+    expect(legacy!.savedAt, isNull);
+    expect(legacy.isFresh(), isFalse);
   });
 }

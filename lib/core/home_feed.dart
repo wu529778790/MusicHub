@@ -274,16 +274,25 @@ class HomeFeed extends ChangeNotifier {
     if (loaded && !force) return;
     loading = true;
     error = '';
-    // 冷启动先把上次成功的数据画出来（stale-while-revalidate），再后台刷新。
+    var useFreshCache = false;
+    // 冷启动：先读本地缓存。网易推荐歌单每次请求都随机换一批，所以 24 小时内
+    // 直接用缓存不再请求（首页按天固定）；过期/无缓存/用户下拉刷新才重拉。
     if (!_cacheRead && playlists.isEmpty && hotSongs.isEmpty && cache != null) {
       _cacheRead = true;
       final cached = await cache!.load();
       if (cached != null) {
         if (cached.playlists.isNotEmpty) playlists = cached.playlists;
         if (cached.hotSongs.isNotEmpty) hotSongs = cached.hotSongs;
+        if (!force && cached.isFresh()) useFreshCache = true;
       }
     }
     notifyListeners();
+    if (useFreshCache) {
+      loading = false;
+      loaded = true;
+      notifyListeners();
+      return;
+    }
     final results = await Future.wait([_loadPlaylists(), _loadHotSongs()]);
     loading = false;
     loaded = true;

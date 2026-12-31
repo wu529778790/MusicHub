@@ -15,9 +15,25 @@ import 'home_feed.dart';
 import 'song.dart';
 
 class HomeCacheData {
-  const HomeCacheData({this.playlists = const [], this.hotSongs = const []});
+  const HomeCacheData({
+    this.playlists = const [],
+    this.hotSongs = const [],
+    this.savedAt,
+  });
+
   final List<PlaylistCard> playlists;
   final List<Song> hotSongs;
+
+  /// 写入时间；旧版缓存文件没有该字段时为 null（视为已过期，会刷新一次）。
+  final DateTime? savedAt;
+
+  /// “今日推荐”有效期：默认 24 小时内直接用缓存，不再请求网易随机推荐。
+  bool isFresh({DateTime? now, Duration ttl = const Duration(hours: 24)}) {
+    final at = savedAt;
+    if (at == null) return false;
+    final age = (now ?? DateTime.now()).difference(at);
+    return age >= Duration.zero && age < ttl;
+  }
 }
 
 class HomeCacheStore {
@@ -55,20 +71,28 @@ class HomeCacheStore {
         }
       }
       if (playlists.isEmpty && hot.isEmpty) return null;
-      return HomeCacheData(playlists: playlists, hotSongs: hot);
+      final rawAt = raw['savedAt'];
+      final ms = rawAt is num ? rawAt.toInt() : int.tryParse('$rawAt') ?? 0;
+      return HomeCacheData(
+        playlists: playlists,
+        hotSongs: hot,
+        savedAt: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+      );
     } catch (e) {
       debugPrint('[HomeCache] 读取失败（按无缓存继续）：$e');
       return null;
     }
   }
 
-  Future<void> save(List<PlaylistCard> playlists, List<Song> hotSongs) async {
+  Future<void> save(List<PlaylistCard> playlists, List<Song> hotSongs,
+      {DateTime? savedAt}) async {
     try {
       final f = await _file();
       await atomicWriteString(
         f,
         jsonEncode({
           'version': 1,
+          'savedAt': (savedAt ?? DateTime.now()).millisecondsSinceEpoch,
           'playlists': [for (final p in playlists) p.toJson()],
           'hotSongs': [for (final s in hotSongs) s.toJson()],
         }),
