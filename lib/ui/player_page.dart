@@ -65,9 +65,11 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 刚松手的 seek 目标（占显示位直到 positionStream 追上，避免跳回旧位置）。
   double? _pendingSeek;
 
-  // ---- 下滑收起播放页 ----
+  // ---- 下滑收起播放页 / 左右滑切歌 ----
   double _dismissOffset = 0;
   bool _dismissDragging = false;
+  double _swipeDx = 0;
+  bool _swipeDragging = false;
 
   void _onDismissDragStart(DragStartDetails _) {
     setState(() => _dismissDragging = true);
@@ -99,6 +101,39 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
+  void _onSwipeStart(DragStartDetails _) {
+    // 竖向收起与横向切歌共用封面/标题区：谁先启动由手势竞争决定。
+    _swipeDragging = true;
+  }
+
+  void _onSwipeUpdate(DragUpdateDetails d) {
+    final next = (_swipeDx + d.delta.dx).clamp(-90.0, 90.0);
+    if (next != _swipeDx) setState(() => _swipeDx = next);
+  }
+
+  void _onSwipeEnd(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0;
+    final hub = widget.services.hub;
+    final triggered = _swipeDx < -55 || v < -450
+        ? (hub.hasNext ? 1 : 0)
+        : (_swipeDx > 55 || v > 450)
+            ? (hub.hasPrev ? -1 : 0)
+            : 0;
+    setState(() {
+      _swipeDragging = false;
+      _swipeDx = 0;
+    });
+    if (triggered == 1) hub.next();
+    if (triggered == -1) hub.previous();
+  }
+
+  void _onSwipeCancel() {
+    setState(() {
+      _swipeDragging = false;
+      _swipeDx = 0;
+    });
+  }
+
   @override
   void dispose() {
     _lyricCtl.dispose();
@@ -113,11 +148,11 @@ class _PlayerPageState extends State<PlayerPage> {
     return Scaffold(
       backgroundColor: HubColors.bg,
       body: AnimatedContainer(
-        duration: _dismissDragging
+        duration: (_dismissDragging || _swipeDragging)
             ? Duration.zero
             : const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
-        transform: Matrix4.translationValues(0, _dismissOffset, 0),
+        transform: Matrix4.translationValues(_swipeDx, _dismissOffset, 0),
         child: SafeArea(
           child: ListenableBuilder(
             // hub：歌/播放态；favorites：爱心实心态；downloads：下载进度层。
@@ -142,6 +177,10 @@ class _PlayerPageState extends State<PlayerPage> {
                     onVerticalDragUpdate: _onDismissDragUpdate,
                     onVerticalDragEnd: _onDismissDragEnd,
                     onVerticalDragCancel: _onDismissDragCancel,
+                    onHorizontalDragStart: _onSwipeStart,
+                    onHorizontalDragUpdate: _onSwipeUpdate,
+                    onHorizontalDragEnd: _onSwipeEnd,
+                    onHorizontalDragCancel: _onSwipeCancel,
                     child: Column(
                       children: [
                         _head(),
@@ -363,23 +402,32 @@ class _PlayerPageState extends State<PlayerPage> {
                   itemCount: lines.length,
                   itemBuilder: (context, i) {
                     final active = i == cur;
-                    return Container(
-                      alignment: Alignment.center,
-                      child: AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        style: TextStyle(
-                          fontSize:
-                              active ? HubFont.song + 4 : HubFont.song,
-                          fontWeight:
-                              active ? FontWeight.w700 : FontWeight.w400,
-                          color: active ? HubColors.txt : HubColors.txtDim,
-                        ),
-                        child: Text(
-                          lines[i].text,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      // 点歌词 = 跳到这一句（想重听/跳前奏的常用操作）。
+                      onTap: () {
+                        _lyricFollow = true;
+                        _lyricFollowTimer?.cancel();
+                        widget.services.hub.seekTo(lines[i].t);
+                      },
+                      child: Container(
+                        alignment: Alignment.center,
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          style: TextStyle(
+                            fontSize:
+                                active ? HubFont.song + 4 : HubFont.song,
+                            fontWeight:
+                                active ? FontWeight.w700 : FontWeight.w400,
+                            color: active ? HubColors.txt : HubColors.txtDim,
+                          ),
+                          child: Text(
+                            lines[i].text,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     );

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
 import '../core/home_feed.dart';
+import '../core/result_merge.dart';
 import '../core/search_engine.dart';
 import '../core/song.dart';
 import 'cover_image.dart';
@@ -93,9 +94,8 @@ class SearchPageState extends State<SearchPage> {
         // 逐行就绪：按源顺序把已就绪行扁平合并（同名词去重）；未定稿的行留在
         // 自己源的位置当骨架（每源最多 2 行、全局最多 6 行），探测完一行出一行，
         // 不再等整块探测预算结束才一次性出现。
-        final songs = <Song>[];
         final items = <Song?>[]; // null = 骨架行
-        final seen = <String>{};
+        final indexByKey = <String, int>{};
         var skeletonBudget = 6;
         var rawCount = 0;
         if (!atHome) {
@@ -103,10 +103,15 @@ class SearchPageState extends State<SearchPage> {
             rawCount += b.rawCount;
             if (b.phase == 'error') continue;
             for (final r in b.readyRows) {
-              final k = '${r.name}|${r.artist}';
-              if (!seen.add(k)) continue;
-              songs.add(r);
-              items.add(r);
+              final k = searchRowKey(r);
+              final i = indexByKey[k];
+              if (i == null) {
+                indexByKey[k] = items.length;
+                items.add(r);
+              } else if (isBetterSearchRow(r, items[i]!)) {
+                // 同名同歌手多源只留一条，但无损/更大体积的版本原地替换。
+                items[i] = r;
+              }
             }
             var p =
                 b.phase == 'searching' ? 2 : (b.pending > 2 ? 2 : b.pending);
@@ -116,6 +121,7 @@ class SearchPageState extends State<SearchPage> {
             }
           }
         }
+        final songs = <Song>[for (final e in items) ?e];
         final outcome = classifySearchOutcome(engine.blocks,
             searching: engine.searching, hasResults: songs.isNotEmpty);
         final failedNames = [
