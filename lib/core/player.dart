@@ -33,9 +33,15 @@ class HubPlayer extends ChangeNotifier {
     _player.playingStream.listen((p) {
       notifyListeners();
     });
-    // 一首播完：队列里还有就自动接下一首；没有就停在结尾、播放键归位。
+    // 一首播完：优先排查「追尾」（播放跑赢下载、撞到已写入末尾），真播完才
+    // 自动下一首/停在结尾。
     _player.processingStateStream.listen((st) {
-      if (st == ProcessingState.completed) {
+      if (st == ProcessingState.completed && !_chasing) {
+        final job = current == null ? null : downloads.jobOf(current!);
+        if (job?.state == JobState.downloading) {
+          unawaited(_resumeWhenDownloaded());
+          return;
+        }
         if (hasNext) {
           unawaited(next());
           return;
@@ -64,6 +70,7 @@ class HubPlayer extends ChangeNotifier {
   /// 取直链/等前缀/加载音频中（UI 用它把播放键换成转圈，避免像卡死）。
   bool get buffering =>
       _preparing ||
+      _chasing ||
       (current != null &&
           error.isEmpty &&
           (_player.processingState == ProcessingState.loading ||
@@ -71,6 +78,46 @@ class HubPlayer extends ChangeNotifier {
 
   /// play() 从点下到 setAudioSource 完成之间的准备期（含等下载前缀）。
   bool _preparing = false;
+
+  /// 追尾等待下载期（completed 是撞到半成品末尾，不是真播完）。
+  bool _chasing = false;
+
+  /// 追尾处理：等下载完成，把文件重新载入并从停住处续播。
+  Future<void> _resumeWhenDownloaded() async {
+    final song = current;
+    if (song == null) return;
+    _chasing = true;
+    notifyListeners();
+    final deadline = DateTime.now().add(const Duration(minutes: 10));
+    var job = downloads.jobOf(song);
+    while (DateTime.now().isBefore(deadline)) {
+      job = downloads.jobOf(song);
+      if (job?.state == JobState.done || job?.state == JobState.error) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    _chasing = false;
+    // 等待期间用户切了歌：本轮作废（新歌的 play 流程已在跑）。
+    if (!identical(current, song)) return;
+    if (job?.state != JobState.done) {
+      error = job?.state == JobState.error
+          ? (job!.error.isEmpty ? '下载中断' : job.error)
+          : '下载超时，播放中断（点播放重试）';
+      await _player.pause();
+      notifyListeners();
+      return;
+    }
+    final pos = _player.position;
+    try {
+      await _player.setAudioSource(
+        AudioSource.file(job!.filePath, tag: _mediaItem(song)),
+      );
+      await _player.seek(pos);
+      await _player.play();
+    } catch (e) {
+      error = '播放失败：${_cleanErr(e)}';
+    }
+    notifyListeners();
+  }
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<bool> get playingStream => _player.playingStream;
@@ -172,16 +219,7 @@ class HubPlayer extends ChangeNotifier {
       // 带媒体信息播（just_audio_background）：锁屏/通知栏有歌名与控制按钮。
       // 封面用搜索行里带的 URL（没有就不带图，避免为通知再打一次接口）。
       await _player.setAudioSource(
-        AudioSource.file(
-          path,
-          tag: MediaItem(
-            id: '${song.src}/${song.id}',
-            title: song.name.isEmpty ? '未知歌曲' : song.name,
-            artist: song.artist.isEmpty ? null : song.artist,
-            album: song.album.isEmpty ? null : song.album,
-            artUri: song.cover.isEmpty ? null : Uri.tryParse(song.cover),
-          ),
-        ),
+        AudioSource.file(path, tag: _mediaItem(song)),
       );
       if (!identical(current, song)) return;
       await _player.play();
@@ -211,6 +249,15 @@ class HubPlayer extends ChangeNotifier {
 
   /// 播放页进度条拖动 seek。
   Future<void> seekTo(Duration position) => _player.seek(position);
+
+  /// 通知栏/锁屏媒体信息。
+  MediaItem _mediaItem(Song song) => MediaItem(
+        id: '${song.src}/${song.id}',
+        title: song.name.isEmpty ? '未知歌曲' : song.name,
+        artist: song.artist.isEmpty ? null : song.artist,
+        album: song.album.isEmpty ? null : song.album,
+        artUri: song.cover.isEmpty ? null : Uri.tryParse(song.cover),
+      );
 
   /// 错误文案清洗：去掉 Exception: 前缀，给用户看人话。
   static String _cleanErr(Object e) {
