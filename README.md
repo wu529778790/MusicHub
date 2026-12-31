@@ -17,7 +17,7 @@
 - **无损下载**：优先取 FLAC 母带/无损，拿不到自动回落 MP3；试听片段自动判别并标记
 - **歌词同步**：.lrc / .lrcx（逐字）歌词解析，播放页滚动显示
 - **收藏与下载管理**：收藏夹、下载队列、已下载本地播放
-- **在线更新**：启动自动检查 GitHub Release，发现新版本弹窗一键升级（下载完自动唤起安装器）
+- **在线更新**：启动自动检查 GitHub Release，发现新版本弹窗一键升级（Android 下载完自动唤起安装器；Windows 自动解压打开资源管理器覆盖）
 
 ## 界面
 
@@ -27,11 +27,20 @@
 
 ## 下载安装
 
+### Android
+
 1. 到 [Releases](https://github.com/wu529778790/MusicHub/releases/latest) 下载最新 APK（`MusicHub-vX.Y.Z-arm64.apk`）
 2. 安装时系统会询问「允许安装未知来源应用」，授权即可
 3. 之后每次启动 App 会自动检查新版本，弹窗提示「发现新版本」，点「立即升级」即可完成下载与安装
 
-> 目前提供 Android arm64 包；Windows / macOS / iOS 为目标平台，代码已在仓库但尚未出包。
+### Windows
+
+1. 到 [Releases](https://github.com/wu529778790/MusicHub/releases/latest) 下载最新便携包（`MusicHub-vX.Y.Z-windows-x64.zip`）
+2. 解压到任意目录（不要解压到 `Program Files` 这类需要管理员权限的位置），双击 `musichub.exe` 运行
+3. 首次运行如遇 SmartScreen 提示「已保护你的电脑」，点「更多信息 → 仍要运行」
+4. App 内更新：启动自动检查新版本，点「立即升级」下载完成后会自动解压并打开资源管理器——关掉旧版，把新文件夹里的内容覆盖到旧版目录即可
+
+> 目前提供 Android arm64 包与 Windows x64 便携包；macOS / iOS 为目标平台，代码已在仓库但尚未出包。
 
 ## ⚠️ 风险提示与免责声明
 
@@ -62,11 +71,12 @@ lib/
       qq_source.dart       QQ（musicu.fcg + QIMEI36 + vkey 逐级回落 + 落月 V2 兜底）
       thirdparty.dart      第三方聚合直链（jfjt/vkeys/baka/HYW，probe 升无损）
       *_lyric.dart         歌词四模块（酷我 xor+zlib+gb18030 / 网易 weapi 并行 / 酷狗 krcs / QQ fcg）
-    updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 唤起安装器）
+    updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 安装：Android 唤起安装器 / Windows 解压覆盖）
   ui/
     theme.dart           设计系统令牌（汽水音乐式中性深灰）
-    update_dialog.dart   启动更新弹窗（发现新版本 → 一键升级 → 自动唤起安装器）
-  main.dart        应用壳子（底部导航 搜索/收藏/下载/设置 + 迷你播放条）
+    update_dialog.dart   启动更新弹窗（发现新版本 → 一键升级 → 自动安装）
+  main.dart        应用壳子（底部导航 搜索/收藏/下载/设置 + 迷你播放条）；
+                   Windows/Linux 播放经 just_audio_media_kit（mpv）桥接
 ```
 
 **音源形态（2026-12-30 拍板）**：四源用 Dart 直接内置进 app（Android 跑不了独立
