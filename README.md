@@ -1,10 +1,46 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="96" alt="MusicHub">
+
 # MusicHub
 
-多音源音乐播放器壳子：搜索、边下边播、下载、歌词。Flutter 实现，目标平台
-Android / Windows / macOS / iOS。
+**多音源聚合音乐播放器** —— 搜索 · 边下边播 · 无损下载 · 歌词
 
-> 本仓库 2026-12-30 用 Flutter 重起：旧 LenoLang 实现已删除（git 历史已丢弃，
-> 无法从历史找回），从此全新开始。
+酷狗 · 酷我 · 网易云 · QQ 音乐，一次搜索聚合四源结果
+
+</div>
+
+## 特性
+
+- **四源聚合搜索**：酷狗 / 酷我 / 网易云 / QQ 音乐同时检索，合并去重排序；单个音源超时/失败不影响其他源，可单独重试
+- **边下边播**：分片下载引擎（1MB 分片 / 断点续传），点击播放即开始缓存，不用等整首下完
+- **无损下载**：优先取 FLAC 母带/无损，拿不到自动回落 MP3；试听片段自动判别并标记
+- **歌词同步**：.lrc / .lrcx（逐字）歌词解析，播放页滚动显示
+- **收藏与下载管理**：收藏夹、下载队列、已下载本地播放
+- **在线更新**：启动自动检查 GitHub Release，发现新版本弹窗一键升级（下载完自动唤起安装器）
+
+## 界面
+
+| 搜索 | 播放 | 下载 | 设置 |
+| :---: | :---: | :---: | :---: |
+| ![搜索](docs/images/search.png) | ![播放](docs/images/player.png) | ![下载](docs/images/downloads.png) | ![设置](docs/images/settings.png) |
+
+## 下载安装
+
+1. 到 [Releases](https://github.com/wu529778790/MusicHub/releases/latest) 下载最新 APK（`MusicHub-vX.Y.Z-arm64.apk`）
+2. 安装时系统会询问「允许安装未知来源应用」，授权即可
+3. 之后每次启动 App 会自动检查新版本，弹窗提示「发现新版本」，点「立即升级」即可完成下载与安装
+
+> 目前提供 Android arm64 包；Windows / macOS / iOS 为目标平台，代码已在仓库但尚未出包。
+
+## ⚠️ 风险提示与免责声明
+
+- 本项目**仅供个人学习与技术研究使用，请勿用于任何商业用途**。
+- 本软件**不存储、不上传、不分发任何音频文件**，所有搜索结果与音频数据均来自第三方平台的公开接口，版权归原平台及版权方所有。
+- 请在下载试听后 **24 小时内删除**相关文件；如果喜欢这些音乐，请到官方平台付费支持正版。
+- 第三方接口随时可能变动失效，本项目不保证功能持续可用，也不对使用本软件产生的任何后果承担责任。
+- 如本项目内容侵犯了您的权益，请通过 [Issue](https://github.com/wu529778790/MusicHub/issues) 联系，我会第一时间处理。
+- **使用本软件即表示你已阅读并同意以上条款。**
 
 ## 架构
 
@@ -26,9 +62,11 @@ lib/
       qq_source.dart       QQ（musicu.fcg + QIMEI36 + vkey 逐级回落 + 落月 V2 兜底）
       thirdparty.dart      第三方聚合直链（jfjt/vkeys/baka/HYW，probe 升无损）
       *_lyric.dart         歌词四模块（酷我 xor+zlib+gb18030 / 网易 weapi 并行 / 酷狗 krcs / QQ fcg）
+    updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 唤起安装器）
   ui/
     theme.dart           设计系统令牌（汽水音乐式中性深灰，自旧版 ui_theme.leno 移植）
-  main.dart        应用骨架（搜索页 + 底部播放条占位）
+    update_dialog.dart   启动更新弹窗（发现新版本 → 一键升级 → 自动唤起安装器）
+  main.dart        应用壳子（底部导航 搜索/收藏/下载/设置 + 迷你播放条）
 ```
 
 **音源形态（2026-12-30 拍板）**：四源用 Dart 直接内置进 app（Android 跑不了独立
@@ -39,10 +77,6 @@ weapi / QIMEI RSA）全部带旧版金标向量测试，逐字节对齐。
 
 **真接口冒烟**：`dart run tools/smoke_sources.dart [kugou|kuwo|netease|qq] [关键词]`
 —— 搜索 → 取直链 → 封面 → 歌词一条龙（开发期手动跑，不进回归）。
-
-**源与壳分离**：壳子不内置任何音源 API，取数只走
-[HTTP 源协议](docs/源协议草案.md)（源服务独立部署，任意语言实现）——TVBox 形态。
-安全边界：基址/直链/封面只收 `http://` `https://`，其余 scheme 一律拒绝。
 
 **保留的踩坑口径**（旧版沉淀，移植时别删）：
 - 试听片段判据：码率 < 5.5KB/s（无损 < 20KB/s）且时长 ≥ 60s
@@ -58,3 +92,6 @@ flutter test          # core 层单测（本地起假源服务/假 CDN，离线�
 flutter analyze
 flutter run           # android / macos / windows
 ```
+
+> 本仓库 2026-12-30 用 Flutter 重起：旧 LenoLang 实现已删除（git 历史已丢弃，
+> 无法从历史找回），从此全新开始。
