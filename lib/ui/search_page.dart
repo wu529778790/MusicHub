@@ -104,26 +104,57 @@ class SearchPageState extends State<SearchPage> {
               Expanded(
                 child: atHome
                     ? _home()
-                    : ListView.builder(
-                        itemCount: itemCount,
-                        itemBuilder: (context, i) {
-                          if (i >= songs.length) return const SkeletonRow();
-                          final row = songs[i];
-                          return SongTile(
-                            services: s,
-                            song: row,
-                            job: s.downloads.jobOf(row),
-                            isCurrent: _isCurrent(s, row),
-                            onPlay: () => _play(songs, row),
-                            onDownload: () => _download(s, row),
-                          );
-                        },
-                      ),
+                    : (songs.isEmpty &&
+                            loadingBlocks.isEmpty &&
+                            !engine.searching)
+                        ? _emptyResult(engine.keyword)
+                        : ListView.builder(
+                            itemCount: itemCount,
+                            itemBuilder: (context, i) {
+                              if (i >= songs.length) {
+                                return const SkeletonRow();
+                              }
+                              final row = songs[i];
+                              return SongTile(
+                                services: s,
+                                song: row,
+                                job: s.downloads.jobOf(row),
+                                isCurrent: _isCurrent(s, row),
+                                onPlay: () => _play(songs, row),
+                                onDownload: () => _download(s, row),
+                              );
+                            },
+                          ),
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _emptyResult(String kw) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 36),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.search_off_rounded,
+                size: 44, color: HubColors.txtDim),
+            const SizedBox(height: 12),
+            Text('没有找到「$kw」的可播放版本',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: HubFont.song, color: HubColors.txt)),
+            const SizedBox(height: 8),
+            Text('付费/试听片段与无效结果已自动过滤，换个歌名或歌手再试试',
+                textAlign: TextAlign.center,
+                style:
+                    TextStyle(fontSize: HubFont.cap, color: HubColors.txtDim)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -146,8 +177,20 @@ class SearchPageState extends State<SearchPage> {
               controller: _controller,
               onSubmitted: (_) => _search(),
               textInputAction: TextInputAction.search,
-              decoration:
-                  const InputDecoration(hintText: '搜索歌名、歌手、专辑'),
+              decoration: InputDecoration(
+                hintText: '搜索歌名、歌手、专辑',
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder: (context, v, _) => v.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: '清空',
+                          onPressed: _controller.clear,
+                          icon: const Icon(Icons.close_rounded,
+                              size: 18, color: HubColors.txtDim),
+                        ),
+                ),
+              ),
             ),
           ),
         ],
