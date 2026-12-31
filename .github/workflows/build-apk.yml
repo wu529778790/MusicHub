@@ -81,7 +81,7 @@ jobs:
           # 清掉本 Release 里的旧资产（重跑/换 ABI 名后不留垃圾包，
           # 也避免 app 内更新捡到旧 APK）。
           for a in $(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' 2>/dev/null); do
-            gh release delete-asset "$a" -R "$REPO" -y || true
+            gh release delete-asset "$TAG" "$a" -R "$REPO" -y || true
           done
           gh release upload "$TAG" "$ASSET_NAME" -R "$REPO" --clobber
 
