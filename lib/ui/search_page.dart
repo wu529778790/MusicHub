@@ -54,6 +54,8 @@ class SearchPageState extends State<SearchPage> {
   void _search() {
     final kw = _controller.text.trim();
     if (kw.isEmpty) return;
+    // 收起键盘：搜完直接看结果，不让软键盘盖住半屏列表。
+    FocusManager.instance.primaryFocus?.unfocus();
     _showHome = false;
     // 引擎 query 自带 runId 作废旧轮，上一轮还在探测时点新词 = 直接切过去，
     // 不做 searching 防重入守卫（那会把探测期的点击静默吞掉）。
