@@ -26,4 +26,23 @@ void main() {
       expect(isNewerVersion('v1.0.1-beta', '1.0.0'), isFalse);
     });
   });
+
+  group('parseTagFromLocation', () {
+    test('标准 302 Location', () {
+      expect(
+        parseTagFromLocation('/wu529778790/MusicHub/releases/tag/v1.0.3'),
+        'v1.0.3',
+      );
+      expect(
+        parseTagFromLocation(
+            'https://github.com/wu529778790/MusicHub/releases/tag/v1.2.0'),
+        'v1.2.0',
+      );
+    });
+    test('解析不出返回空串', () {
+      expect(parseTagFromLocation(''), '');
+      expect(parseTagFromLocation('/wu529778790/MusicHub'), '');
+      expect(parseTagFromLocation('/a/b/releases'), '');
+    });
+  });
 }

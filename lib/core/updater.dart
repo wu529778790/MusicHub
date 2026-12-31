@@ -39,6 +39,14 @@ List<int> _parts(String v) {
   ];
 }
 
+/// /owner/repo/releases/tag/vX.Y.Z 这类 Location → vX.Y.Z；解析不出返回 ''。
+String parseTagFromLocation(String location) {
+  final segs = Uri.tryParse(location)?.pathSegments ?? const [];
+  final i = segs.indexOf('tag');
+  if (i < 0 || i + 1 >= segs.length) return '';
+  return segs[i + 1];
+}
+
 enum UpdatePhase { idle, checking, upToDate, available, downloading, ready, error }
 
 class Updater extends ChangeNotifier {
@@ -76,17 +84,10 @@ class Updater extends ChangeNotifier {
     try {
       final info = await PackageInfo.fromPlatform();
       currentVersion = info.version;
-      final json = await _fetchRelease();
-      latestVersion = (json['tag_name'] as String?)?.trim() ?? '';
-      releaseUrl = (json['html_url'] as String?) ?? '';
-      final assets = (json['assets'] as List<dynamic>? ?? const []);
-      for (final a in assets) {
-        final u = (a as Map<String, dynamic>)['browser_download_url'] as String?;
-        if (u != null && u.toLowerCase().endsWith('.apk')) {
-          apkUrl = u;
-          break;
-        }
-      }
+      final (tag, apk) = await _locateLatest();
+      latestVersion = tag;
+      apkUrl = apk;
+      releaseUrl = 'https://github.com/$repo/releases/tag/$tag';
       if (latestVersion.isEmpty || apkUrl.isEmpty) {
         throw Exception('Release 里没有找到 APK');
       }
@@ -133,6 +134,44 @@ class Updater extends ChangeNotifier {
   Future<void> install() async {
     if (apkPath.isEmpty) return;
     await OpenFilex.open(apkPath, type: 'application/vnd.android.package-archive');
+  }
+
+  /// 定位最新 Release：主路 = releases/latest 的 302 Location 直接拿 tag
+  /// （不走 api.github.com——未认证按 IP 限流 60/h，手机蜂窝共享 NAT 必撞 403，
+  /// 2026-12-31 真机实测）；资产名 CI 侧固定为 MusicHub-版本-arm64.apk，
+  /// 下载 URL 直接拼。302 拿不到才回退 API（可能 403，尽力而为）。
+  Future<(String, String)> _locateLatest() async {
+    final client = HttpClient();
+    try {
+      final req = await client
+          .getUrl(Uri.parse('https://github.com/$repo/releases/latest'));
+      req.followRedirects = false;
+      req.headers.set('User-Agent', 'MusicHub');
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      final tag = parseTagFromLocation(
+          res.headers.value(HttpHeaders.locationHeader) ?? '');
+      if (tag.isNotEmpty) {
+        return (
+          tag,
+          'https://github.com/$repo/releases/download/$tag/MusicHub-$tag-arm64.apk'
+        );
+      }
+    } catch (_) {
+      // 落到 API 兜底
+    } finally {
+      client.close();
+    }
+    final json = await _fetchRelease();
+    final tag = ((json['tag_name'] as String?) ?? '').trim();
+    var apkUrl = '';
+    for (final a in (json['assets'] as List<dynamic>? ?? const [])) {
+      final u = (a as Map)['browser_download_url'] as String?;
+      if (u != null && u.toLowerCase().endsWith('.apk')) {
+        apkUrl = u;
+        break;
+      }
+    }
+    return (tag, apkUrl);
   }
 
   Future<Map<String, dynamic>> _fetchRelease() async {
