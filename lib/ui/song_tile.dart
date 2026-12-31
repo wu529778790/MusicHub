@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';
+import '../core/heuristics.dart';
 import '../core/song.dart';
 import 'theme.dart';
 
@@ -88,7 +89,7 @@ class SongTile extends StatelessWidget {
                           ],
                           if (song.duration.isNotEmpty) ...[
                             const SizedBox(width: 6),
-                            Text(song.duration,
+                            Text(formatDurationText(song.duration),
                                 style: const TextStyle(
                                     fontSize: HubFont.cap,
                                     color: HubColors.txtDim)),

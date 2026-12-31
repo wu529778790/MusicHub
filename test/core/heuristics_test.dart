@@ -69,4 +69,18 @@ void main() {
       expect(kept.map((s) => s.id), ['1']);
     });
   });
+
+  group('formatDurationText', () {
+    test('纯秒数格式化为 m:ss', () {
+      expect(formatDurationText('228'), '3:48');
+      expect(formatDurationText('269'), '4:29');
+      expect(formatDurationText('59'), '0:59');
+      expect(formatDurationText('600'), '10:00');
+    });
+    test('已是 mm:ss / 空串 / 无法解析原样返回', () {
+      expect(formatDurationText('03:45'), '03:45');
+      expect(formatDurationText(''), '');
+      expect(formatDurationText('--'), '--');
+    });
+  });
 }

@@ -50,6 +50,17 @@ int parseDurationSeconds(String duration) {
   return seconds;
 }
 
+/// 时长展示文本：纯秒数 "228" → "3:48"；已是 mm:ss 或无法解析原样返回。
+String formatDurationText(String duration) {
+  final t = duration.trim();
+  if (t.isEmpty) return '';
+  final secs = int.tryParse(t);
+  if (secs == null || secs < 0) return t;
+  final m = secs ~/ 60;
+  final s = secs % 60;
+  return '$m:${s.toString().padLeft(2, '0')}';
+}
+
 /// 收尾：没有体积（= 拿不到直链）与试听片段的行不入表。
 List<Song> keepDownloadable(Iterable<Song> rows) {
   return rows.where((r) {
