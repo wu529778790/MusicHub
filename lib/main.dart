@@ -36,8 +36,6 @@ class _MusicHubAppState extends State<MusicHubApp> {
     _services.downloads.load();
     _services.hub.restore();
     _services.homeFeed.load();
-    _services.searchHistory.load();
-    _services.recentPlayed.load();
     _services.settings.load();
   }
 

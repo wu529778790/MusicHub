@@ -69,13 +69,12 @@ class SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
-  void _search({bool record = true}) {
+  void _search() {
     final kw = _controller.text.trim();
     if (kw.isEmpty) return;
     // 收起键盘：搜完直接看结果，不让软键盘盖住半屏列表。
     FocusManager.instance.primaryFocus?.unfocus();
     _showHome = false;
-    if (record) widget.services.searchHistory.add(kw);
     // 引擎 query 自带 runId 作废旧轮，上一轮还在探测时点新词 = 直接切过去，
     // 不做 searching 防重入守卫（那会把探测期的点击静默吞掉）。
     widget.services.engine.query(kw);
@@ -91,8 +90,6 @@ class SearchPageState extends State<SearchPage> {
         s.downloads,
         s.hub,
         s.homeFeed,
-        s.searchHistory,
-        s.recentPlayed,
       ]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
@@ -378,18 +375,6 @@ class SearchPageState extends State<SearchPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(top: HubSpace.s3, bottom: HubSpace.s4),
         children: [
-          if (s.searchHistory.terms.isNotEmpty) ...[
-            _padded(_sectionHead('最近搜索',
-                trailing: '清空',
-                onTap: () => s.searchHistory.clear())),
-            _historyRow(s.searchHistory.terms),
-            const SizedBox(height: HubSpace.s3),
-          ],
-          if (s.recentPlayed.songs.isNotEmpty) ...[
-            _padded(_sectionHead('最近播放')),
-            _recentRow(s.recentPlayed.songs),
-            const SizedBox(height: HubSpace.s3),
-          ],
           if (showSkeleton)
             const _HomeSkeleton()
           else ...[
@@ -478,89 +463,6 @@ class SearchPageState extends State<SearchPage> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  /// 最近搜索：横向 chip 条，点一下直接搜（记一次历史并置顶）。
-  Widget _historyRow(List<String> terms) {
-    return SizedBox(
-      height: 36,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-        itemCount: terms.length,
-        separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s2),
-        itemBuilder: (context, i) {
-          final t = terms[i];
-          return GestureDetector(
-            onTap: () => _searchTerm(t),
-            onLongPress: () => widget.services.searchHistory.remove(t),
-            child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: HubColors.bgInput,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Text(t,
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: HubFont.body, color: HubColors.txtHeader)),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  /// 最近播放：横向 chip 条，点一首 = 以整个最近列表为队列从该首播起。
-  Widget _recentRow(List<Song> songs) {
-    final s = widget.services;
-    return SizedBox(
-      height: 36,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-        itemCount: songs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s2),
-        itemBuilder: (context, i) {
-          final song = songs[i];
-          final label = song.artist.isEmpty
-              ? song.name
-              : '${song.name} - ${song.artist}';
-          return GestureDetector(
-            onTap: () {
-              s.hub.playInQueue(songs, i);
-              showPlayer(context, s);
-            },
-            child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: HubColors.bgInput,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.music_note_rounded,
-                      size: 14, color: HubColors.txtDim),
-                  const SizedBox(width: 4),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 180),
-                    child: Text(label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: HubFont.body,
-                            color: HubColors.txtHeader)),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -798,14 +700,8 @@ class SearchPageState extends State<SearchPage> {
             size: 34, color: HubColors.txtDim),
       );
 
-  /// 点热门歌手等固定入口：搜索但不记进「最近搜索」（避免把推荐词堆成历史）。
+  /// 点热门歌手等固定入口：填词并搜索。
   void _searchKw(String kw) {
-    _controller.text = kw;
-    _search(record: false);
-  }
-
-  /// 点历史词/最近播放：记一次搜索（挪到最前）。
-  void _searchTerm(String kw) {
     _controller.text = kw;
     _search();
   }

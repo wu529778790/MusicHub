@@ -15,7 +15,6 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'download_manager.dart';
-import 'history_store.dart';
 import 'local_audio_server.dart';
 import 'playback_state.dart';
 import 'song.dart';
@@ -27,7 +26,7 @@ const int _kStartPrefixBytes = 512 << 10;
 const Duration _kPersistInterval = Duration(seconds: 5);
 
 class HubPlayer extends ChangeNotifier {
-  HubPlayer({required this.downloads, PlaybackStore? store, this.recent})
+  HubPlayer({required this.downloads, PlaybackStore? store})
       : store = store ?? PlaybackStore() {
     // 状态日志（冒烟期用 adb logcat / flutter run 观察）
     _player.playerStateStream.listen((s) {
@@ -74,9 +73,6 @@ class HubPlayer extends ChangeNotifier {
   }
 
   final DownloadManager downloads;
-
-  /// 最近播放记录（真正出声时才记，失败重试不计重复）。
-  final RecentPlayedStore? recent;
 
   /// 上次播放状态持久化（当前歌/队列/指针/进度）。
   final PlaybackStore store;
@@ -446,7 +442,6 @@ class HubPlayer extends ChangeNotifier {
       unawaited(_player.play());
       _resumePos = Duration.zero;
       _persist();
-      unawaited(recent?.add(song));
     } catch (e) {
       _hasSource = false;
       error = '播放失败：${_cleanErr(e)}';
