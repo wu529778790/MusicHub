@@ -53,6 +53,13 @@ class HubPlayer extends ChangeNotifier {
           unawaited(_resumeWhenDownloaded());
           return;
         }
+        if (stopAfterCurrent) {
+          // 定时「播完本曲」：停在结尾，不自动切下一首。
+          stopAfterCurrent = false;
+          unawaited(_player.pause());
+          notifyListeners();
+          return;
+        }
         if (hasNext) {
           unawaited(next());
           return;
@@ -105,6 +112,59 @@ class HubPlayer extends ChangeNotifier {
 
   /// 追尾等待下载期（completed 是撞到半成品末尾，不是真播完）。
   bool _chasing = false;
+
+  /// 倍速（1.0 = 原速）。
+  double speed = 1.0;
+
+  Future<void> setSpeed(double s) async {
+    speed = s.clamp(0.5, 3.0).toDouble();
+    await _player.setSpeed(speed);
+    notifyListeners();
+  }
+
+  /// 定时关闭：到点自动暂停。与「播完本曲停」互斥。
+  DateTime? sleepAt;
+  Duration? sleepDuration; // 弹层里高亮当前选中的时长
+  bool stopAfterCurrent = false;
+  Timer? _sleepTimer;
+
+  void setSleepAfter(Duration? after) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    stopAfterCurrent = false;
+    sleepDuration = after;
+    sleepAt = after == null ? null : DateTime.now().add(after);
+    if (after != null) {
+      _sleepTimer = Timer(after, () {
+        _sleepTimer = null;
+        sleepAt = null;
+        sleepDuration = null;
+        unawaited(_player.pause());
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  /// 播完当前曲目后暂停，不自动切下一首。
+  void setStopAfterCurrent() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleepAt = null;
+    sleepDuration = null;
+    stopAfterCurrent = true;
+    notifyListeners();
+  }
+
+  /// 取消定时（含「播完本曲」）。
+  void clearSleep() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleepAt = null;
+    sleepDuration = null;
+    stopAfterCurrent = false;
+    notifyListeners();
+  }
 
   /// 追尾处理：等下载完成，把文件重新载入并从停住处续播。
   Future<void> _resumeWhenDownloaded() async {
@@ -245,8 +305,11 @@ class HubPlayer extends ChangeNotifier {
 
     // 等前缀就位（半成品文件出现且有 ≥512KB，或整文件下载完）。
     // 期间用户点了别的歌（current 已换人）本轮直接作废，防止旧歌后到覆盖新歌。
+    // 续播（冷启动恢复/失败重试）例外：目标位置在文件里可能还没下到，对半成品
+    // seek 会卡住播放器，等整首下完再播；超时则退回从头播（前缀已可用）。
     final deadline = DateTime.now().add(const Duration(seconds: 20));
     String? path;
+    var resumeAt = resume;
     while (DateTime.now().isBefore(deadline)) {
       if (!identical(current, song)) return;
       final j = downloads.jobOf(song);
@@ -262,7 +325,8 @@ class HubPlayer extends ChangeNotifier {
         final f = File(p);
         if (await f.exists()) {
           final len = await f.length();
-          if (j?.state == JobState.done || len >= _kStartPrefixBytes) {
+          if (j?.state == JobState.done ||
+              (resumeAt <= Duration.zero && len >= _kStartPrefixBytes)) {
             path = p;
             break;
           }
@@ -272,10 +336,20 @@ class HubPlayer extends ChangeNotifier {
     }
     if (!identical(current, song)) return;
     if (path == null) {
-      error = '缓冲超时（20s 内前缀没就位）';
-      _preparing = false;
-      notifyListeners();
-      return;
+      final j = downloads.jobOf(song);
+      final p = j?.filePath ?? '';
+      if (resumeAt > Duration.zero &&
+          p.isNotEmpty &&
+          await File(p).exists() &&
+          await File(p).length() >= _kStartPrefixBytes) {
+        path = p;
+        resumeAt = Duration.zero;
+      } else {
+        error = '缓冲超时（20s 内前缀没就位）';
+        _preparing = false;
+        notifyListeners();
+        return;
+      }
     }
 
     try {
@@ -287,7 +361,19 @@ class HubPlayer extends ChangeNotifier {
       _hasSource = true;
       if (!identical(current, song)) return;
       // 冷启动恢复/失败重试：从上次停住处续播（新歌 resume=0 不 seek）。
-      if (resume > Duration.zero) await _player.seek(resume);
+      // seek 加超时兜底：万一卡住就从头播，不能把 _preparing 永远挂住。
+      if (resumeAt > Duration.zero) {
+        try {
+          await _player.seek(resumeAt).timeout(const Duration(seconds: 5));
+        } catch (e) {
+          debugPrint('[HubPlayer] 续播 seek 失败，从头播：$e');
+          try {
+            await _player
+                .seek(Duration.zero)
+                .timeout(const Duration(seconds: 2));
+          } catch (_) {}
+        }
+      }
       if (!identical(current, song)) return;
       // just_audio 的 play() Future 直到暂停/播完才完成，不能 await：
       // 否则 _preparing 整个播放期都为 true，UI 一直显示「缓冲中…」转圈。
@@ -297,9 +383,13 @@ class HubPlayer extends ChangeNotifier {
     } catch (e) {
       _hasSource = false;
       error = '播放失败：${_cleanErr(e)}';
+    } finally {
+      // 本轮仍属于当前歌才清准备态（已切歌时由新一轮接管）。
+      if (identical(current, song)) {
+        _preparing = false;
+        notifyListeners();
+      }
     }
-    _preparing = false;
-    notifyListeners();
   }
 
   Future<void> toggle() async {
@@ -362,6 +452,7 @@ class HubPlayer extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _persist();
     _player.dispose();
     super.dispose();
