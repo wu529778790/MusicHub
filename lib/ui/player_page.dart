@@ -652,27 +652,39 @@ class _PlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 正常播放器口径：缓冲时按钮里的播放/暂停图标不变，外圈转缓冲弧。
     return GestureDetector(
       onTap: hub.current == null ? null : hub.toggle,
-      child: Container(
-        width: 68,
-        height: 68,
-        decoration: const BoxDecoration(
-          color: HubColors.txt,
-          shape: BoxShape.circle,
-        ),
-        // 取直链/等前缀期间转圈，别让用户以为点按没生效。
-        child: hub.buffering
-            ? const Padding(
-                padding: EdgeInsets.all(18),
-                child: CircularProgressIndicator(
-                    strokeWidth: 3, color: HubColors.onAccent),
-              )
-            : Icon(
+      child: SizedBox(
+        width: 78,
+        height: 78,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 68,
+              height: 68,
+              decoration: const BoxDecoration(
+                color: HubColors.txt,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
                 hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 color: HubColors.onAccent,
                 size: 34,
               ),
+            ),
+            if (hub.buffering)
+              const SizedBox(
+                width: 78,
+                height: 78,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: HubColors.txt,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -361,9 +361,13 @@ class SearchPageState extends State<SearchPage> {
     return n;
   }
 
-  /// 一个源块在结果列表里的行数：没数据（搜索中/待探测）铺骨架，有数据用真行数。
+  /// 一个源块在结果列表里的行数：没数据（搜索中/探测中）铺骨架；
+  /// 探测完 0 行（付费/试听被滤光）与出错块不再铺骨架——那是不可点的假行，
+  /// 只留组头的提示文字。
   int _blockRowCount(SourceBlock b) =>
-      (b.phase == 'error' || b.rows.isNotEmpty) ? b.rows.length : 4;
+      b.rows.isNotEmpty
+          ? b.rows.length
+          : (b.phase == 'searching' || b.phase == 'probing' ? 4 : 0);
 
   Widget _item(
       BuildContext context, List<SourceBlock> blocks, List<Song> songs, int i) {
@@ -393,7 +397,7 @@ class SearchPageState extends State<SearchPage> {
   Widget _groupHead(SourceBlock b) {
     final (String label, Color color) = switch (b.phase) {
       'searching' => ('搜索中…', HubColors.txtDim),
-      'probing' => ('探测中 ${b.probed}', HubColors.txtDim),
+      'probing' => ('探测中 ${b.probed} · 逐行校验直链与付费', HubColors.txtDim),
       'error' => (b.error.isEmpty ? '出错了' : b.error, HubColors.danger),
       _ => (b.rows.isEmpty
           ? '0 首 · 付费/试听片段已过滤'
