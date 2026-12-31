@@ -10,8 +10,14 @@ on:
       - 'android/**'
       - 'windows/**'
       - 'pubspec.yaml'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
+    inputs:
+      # 手动触发时可指定平台（如只发 Windows），push 触发恒为双平台。
+      platforms:
+        description: '构建平台（all=双平台 / android / windows）'
+        type: choice
+        options: [all, android, windows]
+        default: all
 
 # GITHUB_TOKEN 权限：删除旧构件（actions:write）+ 发布 Release（contents:write）。
 permissions:
@@ -21,6 +27,8 @@ permissions:
 jobs:
   # ---------- Android（arm64 APK，正式签名） ----------
   android:
+    # 手动触发时按 platforms 选择构建；push 触发恒构建。
+    if: github.event_name == 'push' || inputs.platforms != 'windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +88,9 @@ jobs:
           retention-days: 30
 
       # 只保留最新 3 个 APK 构件（按创建时间倒序，其余删除），控制存储占用。
+      # 收尾步骤不挡发版：失败仅告警。
       - name: 清理旧构件（只留最新 3 个）
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -100,6 +110,7 @@ jobs:
 
   # ---------- Windows（x64 免安装便携 zip） ----------
   windows:
+    if: github.event_name == 'push' || inputs.platforms != 'android'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -132,39 +143,46 @@ jobs:
           path: MusicHub-*-windows-x64.zip
           retention-days: 30
 
-      # Windows 便携包构件同样只留最新 3 个。
+      # Windows 便携包构件同样只留最新 3 个。收尾步骤不挡发版：失败仅告警。
+      # （pwsh 里 gh api 曾莫名 404，统一改 bash——windows runner 自带 git-bash。）
       - name: 清理旧构件（只留最新 3 个）
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PREFIX: windows-zip
           KEEP: '3'
-        shell: pwsh
+        shell: bash
         run: |
-          $old = gh api "repos/$REPO/actions/artifacts?per_page=100" |
-            ConvertFrom-Json
-          $targets = $old.artifacts |
-            Where-Object { $_.name -like "$PREFIX*" } |
-            Sort-Object created_at -Descending |
-            Select-Object -Skip ([int]$env:KEEP)
-          foreach ($a in $targets) {
-            Write-Output "删除旧构件 $($a.id)"
-            gh api -X DELETE "repos/$REPO/actions/artifacts/$($a.id)"
-          }
+          old_ids=$(gh api "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))] | sort_by(.created_at) | reverse | .[$KEEP:][] | .id")
+          if [ -z "$old_ids" ]; then
+            echo "没有需要清理的旧构件"
+            exit 0
+          fi
+          for id in $old_ids; do
+            echo "删除旧构件 $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || echo "删除 $id 失败（可能已被并发构建删掉）"
+          done
 
   # ---------- 发版：两个构建 job 都绿后汇总发布 GitHub Release ----------
+  # 手动指定单平台时另一个 job 是 skipped：不视为失败，release 照常跑、
+  # 只发布实际构建出来的那部分资产。
   release:
     needs: [android, windows]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
+        if: needs.android.result == 'success'
         with:
           name: android-apk
           path: dist/android
 
       - uses: actions/download-artifact@v4
+        if: needs.windows.result == 'success'
         with:
           name: windows-zip
           path: dist/windows
@@ -177,7 +195,15 @@ jobs:
           VERSION=$(grep -E '^version:' pubspec.yaml | cut -d' ' -f2 | cut -d'+' -f1)
           TAG="v$VERSION"
           APK="dist/android/app-release.apk"
-          ZIP=$(ls dist/windows/MusicHub-*-windows-x64.zip | head -1)
+          ZIP=$(ls dist/windows/MusicHub-*-windows-x64.zip 2>/dev/null | head -1)
+          # 按实际构建结果收集资产（单平台发版时另一平台不存在）。
+          ASSETS=()
+          [ -f "$APK" ] && ASSETS+=("$APK")
+          [ -n "$ZIP" ] && [ -f "$ZIP" ] && ASSETS+=("$ZIP")
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "没有可发布的资产（两个构建 job 都没跑？）"
+            exit 1
+          fi
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" \
               --title "$TAG" \
@@ -188,7 +214,7 @@ jobs:
           for a in $(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' 2>/dev/null); do
             gh release delete-asset "$TAG" "$a" -R "$REPO" -y || true
           done
-          gh release upload "$TAG" "$APK" "$ZIP" -R "$REPO" --clobber
+          gh release upload "$TAG" "${ASSETS[@]}" -R "$REPO" --clobber
 
       # 只保留最新 3 个发版汇总构件，控制存储占用。
       - name: 清理旧构件（只留最新 3 个）
@@ -197,6 +223,7 @@ jobs:
           REPO: ${{ github.repository }}
           PREFIX: release-dist
           KEEP: '3'
+        continue-on-error: true
         run: |
           old_ids=$(gh api "repos/$REPO/actions/artifacts?per_page=100" \
             --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))] | sort_by(.created_at) | reverse | .[$KEEP:][] | .id")
