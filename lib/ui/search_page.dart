@@ -91,43 +91,43 @@ class SearchPageState extends State<SearchPage> {
       ]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
-        // 逐行就绪：按源顺序把已就绪行扁平合并（同名词去重）；未定稿的行留在
-        // 自己源的位置当骨架（每源最多 2 行、全局最多 6 行），探测完一行出一行，
-        // 不再等整块探测预算结束才一次性出现。
-        final items = <Song?>[]; // null = 骨架行
+        // 逐行就绪：按就绪先后展示（engine.allReady 就是发射顺序），同名同歌手
+        // 只留一条、无损/更大体积的版本原地替换。还在搜/探测的行不占顶部位置
+        // （慢源骨架在顶部一挂 20 秒，还会让结果整体下移、点了没反应），
+        // 统一收进列表底部：至多 3 行骨架 + 「仍在搜索其他音源…」提示。
+        final items = <Song>[];
         final indexByKey = <String, int>{};
-        var skeletonBudget = 6;
         var rawCount = 0;
+        var pendingRows = 0;
         if (!atHome) {
           for (final b in engine.blocks) {
             rawCount += b.rawCount;
             if (b.phase == 'error') continue;
-            for (final r in b.readyRows) {
-              final k = searchRowKey(r);
-              final i = indexByKey[k];
-              if (i == null) {
-                indexByKey[k] = items.length;
-                items.add(r);
-              } else if (isBetterSearchRow(r, items[i]!)) {
-                // 同名同歌手多源只留一条，但无损/更大体积的版本原地替换。
-                items[i] = r;
-              }
-            }
-            var p =
-                b.phase == 'searching' ? 2 : (b.pending > 2 ? 2 : b.pending);
-            while (p-- > 0 && skeletonBudget > 0) {
-              skeletonBudget--;
-              items.add(null);
+            pendingRows += b.phase == 'searching' ? 2 : b.pending;
+          }
+          for (final r in engine.allReady) {
+            final k = searchRowKey(r);
+            final i = indexByKey[k];
+            if (i == null) {
+              indexByKey[k] = items.length;
+              items.add(r);
+            } else if (isBetterSearchRow(r, items[i])) {
+              items[i] = r;
             }
           }
         }
-        final songs = <Song>[for (final e in items) ?e];
+        final songs = items;
         final outcome = classifySearchOutcome(engine.blocks,
             searching: engine.searching, hasResults: songs.isNotEmpty);
         final failedNames = [
           for (final b in engine.blocks)
             if (b.phase == 'error') b.source.name,
         ];
+        final skeletonCount = pendingRows > 3 ? 3 : pendingRows;
+        final showSearchingFooter =
+            !atHome && engine.searching && songs.isNotEmpty;
+        final listCount =
+            songs.length + skeletonCount + (showSearchingFooter ? 1 : 0);
 
         return PopScope(
           // 结果页按系统返回键回首页，而不是直接退出 app。
@@ -145,27 +145,62 @@ class SearchPageState extends State<SearchPage> {
                   color: HubColors.txt,
                   backgroundColor: HubColors.bgAlt,
                 ),
+              // 还没有任何结果时明确告诉用户在搜什么，不让空骨架像卡死。
+              if (!atHome && engine.searching && songs.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 2),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: HubColors.txtDim),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('正在搜索 ${engine.blocks.length} 个音源…',
+                          style: TextStyle(
+                              fontSize: HubFont.cap, color: HubColors.txtDim)),
+                    ],
+                  ),
+                ),
               // 部分源挂了：不静默吞掉，明确说是谁没响应并给重试。
               if (!atHome && !engine.searching && failedNames.isNotEmpty)
                 _sourceFailStrip(failedNames, songs.isNotEmpty),
               Expanded(
                 child: atHome
                     ? _home()
-                    : (items.isEmpty && !engine.searching)
-                        ? _resultEmpty(outcome, failedNames, rawCount)
+                    : (listCount == 0 && !engine.searching)
+                        ? _resultEmpty(
+                            outcome, failedNames, rawCount, engine.offline)
                         : ListView.builder(
-                            itemCount: items.length,
+                            itemCount: listCount,
                             itemBuilder: (context, i) {
-                              final row = items[i];
-                              if (row == null) return const SkeletonRow();
-                              return SongTile(
-                                services: s,
-                                song: row,
-                                job: s.downloads.jobOf(row),
-                                isCurrent: _isCurrent(s, row),
-                                onPlay: () => _play(songs, row),
-                                onDownload: () => _download(s, row),
-                              );
+                              if (i < songs.length) {
+                                final row = songs[i];
+                                return SongTile(
+                                  services: s,
+                                  song: row,
+                                  job: s.downloads.jobOf(row),
+                                  isCurrent: _isCurrent(s, row),
+                                  onPlay: () => _play(songs, row),
+                                  onDownload: () => _download(s, row),
+                                );
+                              }
+                              if (showSearchingFooter &&
+                                  i == songs.length) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 10),
+                                  child: Center(
+                                    child: Text('仍在搜索其他音源…',
+                                        style: TextStyle(
+                                            fontSize: HubFont.cap,
+                                            color: HubColors.txtDim)),
+                                  ),
+                                );
+                              }
+                              return const SkeletonRow();
                             },
                           ),
               ),
@@ -214,32 +249,40 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _resultEmpty(
-      SearchOutcome outcome, List<String> failedNames, int rawCount) {
+  Widget _resultEmpty(SearchOutcome outcome, List<String> failedNames,
+      int rawCount, bool offline) {
     final kw = widget.services.engine.keyword;
     final String title;
     final String desc;
     final IconData icon;
-    switch (outcome) {
-      case SearchOutcome.allFailed:
-        icon = Icons.cloud_off_rounded;
-        title = '音源都连不上';
-        desc = '网络可能断了，或者几个音源同时超时。检查网络后再试一次';
-      case SearchOutcome.partialFailure:
-        icon = Icons.wifi_tethering_error_rounded;
-        title = '部分音源没响应，没找到「$kw」';
-        desc = '${failedNames.join('、')} 超时或出错；其他音源正常返回但没有可播结果';
-      case SearchOutcome.loading:
-      case SearchOutcome.results:
-      case SearchOutcome.empty:
-        icon = Icons.search_off_rounded;
-        if (rawCount > 0) {
-          title = '找到 $rawCount 首，但没有可播放的版本';
-          desc = '付费/会员与试听片段已自动过滤，换个歌名、加歌手名或试试其他版本';
-        } else {
-          title = '没有找到「$kw」';
-          desc = '换个歌名或歌手再试试，可能只是歌名写法不一样';
-        }
+    if (offline) {
+      icon = Icons.wifi_off_rounded;
+      title = '网络好像断了';
+      desc = '检查一下 Wi-Fi 或移动数据，恢复后点重试';
+    } else {
+      switch (outcome) {
+        case SearchOutcome.allFailed:
+          icon = Icons.cloud_off_rounded;
+          title = '音源都连不上';
+          desc = '网络可能断了，或者几个音源同时超时。检查网络后再试一次';
+        case SearchOutcome.partialFailure:
+          icon = Icons.wifi_tethering_error_rounded;
+          title = '部分音源没响应，没找到「$kw」';
+          desc = rawCount > 0
+              ? '${failedNames.join('、')} 超时或出错；其他音源找到 $rawCount 首但都不可播放'
+              : '${failedNames.join('、')} 超时或出错，其他音源没搜到这首歌';
+        case SearchOutcome.loading:
+        case SearchOutcome.results:
+        case SearchOutcome.empty:
+          icon = Icons.search_off_rounded;
+          if (rawCount > 0) {
+            title = '找到 $rawCount 首，但没有可播放的版本';
+            desc = '付费/会员与试听片段已自动过滤，换个歌名、加歌手名或试试其他版本';
+          } else {
+            title = '没有找到「$kw」';
+            desc = '换个歌名或歌手再试试，可能只是歌名写法不一样';
+          }
+      }
     }
     return Center(
       child: Padding(

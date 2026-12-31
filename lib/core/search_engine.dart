@@ -77,12 +77,18 @@ class _ProbeTask {
 }
 
 class SearchEngine extends ChangeNotifier {
-  SearchEngine({HttpSession? session, List<MusicSource>? sources})
+  SearchEngine(
+      {HttpSession? session,
+      List<MusicSource>? sources,
+      this.offlineProbe})
       : session = session ?? HttpSession(),
         sources = sources ?? allSources();
 
   final HttpSession session;
   final List<MusicSource> sources;
+
+  /// 网络可达性探测（可注入单测）；默认请求网易首页，失败/超时即视为离线。
+  final Future<bool> Function()? offlineProbe;
 
   /// 阶段 B 并发度（legacy probe_policy 同款 8 路）。
   int probeConcurrency = 8;
@@ -94,8 +100,15 @@ class SearchEngine extends ChangeNotifier {
   Duration probeBudget = const Duration(seconds: 15);
 
   List<SourceBlock> blocks = [];
+
+  /// 逐行就绪的全局流（按就绪先后追加，UI 按这个顺序展示，不再受源顺序影响）。
+  final List<Song> allReady = [];
+
   bool searching = false;
   String keyword = '';
+
+  /// 收尾判定：所有源都正常返回了但一条结果都没有，且探测确认网络不可达。
+  bool offline = false;
   int _runId = 0;
 
   /// 新一轮搜索会作废上一轮（旧轮 worker 看到 runId 不匹配即退出）。
@@ -103,6 +116,8 @@ class SearchEngine extends ChangeNotifier {
     final run = ++_runId;
     keyword = kw;
     searching = true;
+    offline = false;
+    allReady.clear();
     blocks = [for (final s in sources) SourceBlock(s)..pending = 2];
     notifyListeners();
 
@@ -124,13 +139,18 @@ class SearchEngine extends ChangeNotifier {
       signal();
     }
 
+    void emit(SourceBlock b, Song row) {
+      b.readyRows.add(row);
+      allReady.add(row);
+    }
+
     void enqueue(int index, Song row, SourceBlock b) {
       if (b.source.canProbe &&
           (!row.hasUrl || !row.hasSize || b.source.probeAlways)) {
         b.pending += 1;
         push(_ProbeTask(b, index));
       } else if (isPlayableRow(row)) {
-        b.readyRows.add(row);
+        emit(b, row);
       }
     }
 
@@ -152,7 +172,7 @@ class SearchEngine extends ChangeNotifier {
         // 熔断：本批跳过该源；原行若本来就可播（probeAlways 兜底）仍放行。
         if (shouldSkipSource(state, src.id)) {
           settleUnready();
-          if (isPlayableRow(b.rows[t.index])) b.readyRows.add(b.rows[t.index]);
+          if (isPlayableRow(b.rows[t.index])) emit(b, b.rows[t.index]);
           notifyListeners();
           continue;
         }
@@ -175,14 +195,14 @@ class SearchEngine extends ChangeNotifier {
           if (run != _runId) return;
           b.rows[t.index] = out;
           ok = true;
-          if (isPlayableRow(out)) b.readyRows.add(out);
+          if (isPlayableRow(out)) emit(b, out);
         } catch (_) {
           sw.stop();
         }
         if (run != _runId) return;
         if (!ok && isPlayableRow(b.rows[t.index])) {
           // 探测失败但原行自带可播信息（网易 320k 兜底）：别把能播的行弄丢。
-          b.readyRows.add(b.rows[t.index]);
+          emit(b, b.rows[t.index]);
         }
         noteSlow(state, src.id, sw.elapsedMilliseconds, remainMs,
             probeMaxSlowStreak);
@@ -232,15 +252,35 @@ class SearchEngine extends ChangeNotifier {
       final emitted = {for (final r in b.readyRows) '${r.src}/${r.id}'};
       for (final r in b.rows) {
         if (isPlayableRow(r) && emitted.add('${r.src}/${r.id}')) {
-          b.readyRows.add(r);
+          emit(b, r);
         }
       }
       b.rows = keepDownloadable(b.rows);
       b.pending = 0;
       if (b.phase == 'searching' || b.phase == 'probing') b.phase = 'done';
     }
+    // 一条都没搜到且没有源报错：大概率是断网（部分源把网络异常吞成空结果）。
+    // 做一次轻量可达性探测，确认离线才标记，避免把"真没这首歌"误报成断网。
+    final rawTotal = blocks.fold<int>(0, (sum, b) => sum + b.rawCount);
+    final noError = blocks.every((b) => b.phase != 'error');
+    if (rawTotal == 0 && noError && blocks.isNotEmpty) {
+      offline = await _probeOffline();
+      if (run != _runId) return;
+    }
     searching = false;
     notifyListeners();
+  }
+
+  Future<bool> _probeOffline() async {
+    try {
+      final probe = offlineProbe;
+      if (probe != null) return await probe();
+      final r = await session.get('https://music.163.com',
+          timeout: const Duration(seconds: 3));
+      return !r.ok && r.statusCode <= 0;
+    } catch (_) {
+      return true;
+    }
   }
 
   static String _errMsg(Object e) {

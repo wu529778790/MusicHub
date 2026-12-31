@@ -327,4 +327,56 @@ void main() {
       SearchOutcome.results,
     );
   });
+
+  test('allReady 按就绪先后发射：慢源不把快源结果压在下面', () async {
+    final slow = FakeSource(
+      id: 'slow',
+      search: (kw, limit) async {
+        await Future.delayed(const Duration(milliseconds: 250));
+        return [row('slow1', url: 'https://x/s.mp3', bytes: 100)];
+      },
+    );
+    final fast = FakeSource(
+      id: 'fast',
+      search: (kw, limit) async =>
+          [row('fast1', url: 'https://x/f.mp3', bytes: 100)],
+    );
+    final eng = SearchEngine(session: HttpSession(), sources: [slow, fast]);
+    final fut = eng.query('x');
+    await Future.delayed(const Duration(milliseconds: 80));
+    expect(eng.allReady.map((e) => e.id), ['fast1']);
+    await fut;
+    expect(eng.allReady.map((e) => e.id), ['fast1', 'slow1']);
+  });
+
+  test('零结果无报错 + 探测离线 ⇒ offline；在线或源报错 ⇒ 不算离线', () async {
+    Future<bool> offline() async => true;
+    Future<bool> online() async => false;
+    final empty = FakeSource(id: 'e', search: (kw, limit) async => <Song>[]);
+
+    final eng1 = SearchEngine(session: HttpSession(),
+        sources: [empty], offlineProbe: offline);
+    await eng1.query('x');
+    expect(eng1.offline, isTrue);
+
+    final eng2 = SearchEngine(session: HttpSession(),
+        sources: [empty], offlineProbe: online);
+    await eng2.query('x');
+    expect(eng2.offline, isFalse);
+
+    // 有源报错（接口炸了）说明网络可达，不标记离线、也不调用探测
+    var probed = 0;
+    final broken = FakeSource(
+        id: 'b', search: (kw, limit) async => throw Exception('接口炸了'));
+    final eng3 = SearchEngine(
+        session: HttpSession(),
+        sources: [broken],
+        offlineProbe: () async {
+          probed++;
+          return true;
+        });
+    await eng3.query('x');
+    expect(eng3.offline, isFalse);
+    expect(probed, 0);
+  });
 }
