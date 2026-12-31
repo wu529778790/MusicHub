@@ -5,6 +5,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/download_manager.dart';
 import '../core/player.dart';
 import '../core/song.dart';
 import '../core/sources/registry.dart';
@@ -50,6 +51,9 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _dragging = false;
   double _dragValue = 0;
 
+  /// 刚松手的 seek 目标（占显示位直到 positionStream 追上，避免跳回旧位置）。
+  double? _pendingSeek;
+
   @override
   void dispose() {
     _lyricCtl.dispose();
@@ -64,8 +68,8 @@ class _PlayerPageState extends State<PlayerPage> {
       backgroundColor: HubColors.bg,
       body: SafeArea(
         child: ListenableBuilder(
-          // hub：歌/播放态；favorites：爱心实心态要跟着收藏 store 刷。
-          listenable: Listenable.merge([s.hub, s.favorites]),
+          // hub：歌/播放态；favorites：爱心实心态；downloads：下载本曲按钮状态。
+          listenable: Listenable.merge([s.hub, s.favorites, s.downloads]),
           builder: (context, _) {
             final hub = s.hub;
             final song = hub.current;
@@ -193,7 +197,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     : [
                         if (song.artist.isNotEmpty) song.artist,
                         if (song.ext.isNotEmpty) song.ext.toUpperCase(),
-                        '边下边播',
+                        hub.buffering ? '缓冲中…' : '边下边播',
                       ].join(' · '),
             style: TextStyle(
                 fontSize: HubFont.body,
@@ -298,11 +302,21 @@ class _PlayerPageState extends State<PlayerPage> {
       builder: (context, snap) {
         final pos = _dragging ? null : (snap.data ?? Duration.zero);
         final dur = hub.duration ?? Duration.zero;
-        final v = (dur.inMilliseconds <= 0)
+        var v = (dur.inMilliseconds <= 0)
             ? 0.0
             : ((pos?.inMilliseconds ?? _dragValue * dur.inMilliseconds) /
                     dur.inMilliseconds)
                 .clamp(0.0, 1.0);
+        // seek 已发起但播放位置还没追上：显示目标位置而不是旧位置。
+        if (!_dragging && _pendingSeek != null && dur.inMilliseconds > 0) {
+          final target =
+              (_pendingSeek! * dur.inMilliseconds).round();
+          if (pos!.inMilliseconds >= target - 800) {
+            _pendingSeek = null;
+          } else {
+            v = _pendingSeek!.clamp(0.0, 1.0);
+          }
+        }
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: Column(
@@ -330,7 +344,16 @@ class _PlayerPageState extends State<PlayerPage> {
                   onChangeEnd: (x) {
                     hub.seekTo(Duration(
                         milliseconds: (x * dur.inMilliseconds).round()));
-                    setState(() => _dragging = false);
+                    setState(() {
+                      _dragging = false;
+                      _pendingSeek = x;
+                    });
+                    // 兜底清理：位置流异常追不上时 3 秒后交还显示权。
+                    Future.delayed(const Duration(seconds: 3), () {
+                      if (mounted && _pendingSeek == x) {
+                        setState(() => _pendingSeek = null);
+                      }
+                    });
                   },
                 ),
               ),
@@ -356,6 +379,21 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _controls(HubPlayer hub, Song? song) {
     final s = widget.services;
     final fav = song != null && s.favorites.isFav(song);
+    // 下载本曲按钮跟任务状态走：下载中可取消、完成打勾、失败可重试。
+    final job = song == null ? null : s.downloads.jobOf(song);
+    final dl = job?.state ?? JobState.idle;
+    final dlIcon = switch (dl) {
+      JobState.downloading => Icons.stop_rounded,
+      JobState.done => Icons.check_circle_outline_rounded,
+      JobState.error => Icons.error_outline_rounded,
+      _ => Icons.download_rounded,
+    };
+    final dlColor = switch (dl) {
+      JobState.downloading => HubColors.txt,
+      JobState.done => HubColors.barDone,
+      JobState.error => HubColors.danger,
+      _ => HubColors.txtDim,
+    };
     return Padding(
       padding:
           const EdgeInsets.symmetric(horizontal: 34, vertical: HubSpace.s3),
@@ -394,10 +432,18 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ]),
               IconButton(
-                onPressed: song == null ? null : () => s.downloads.start(song),
-                tooltip: '下载本曲',
-                icon: const Icon(Icons.download_rounded,
-                    color: HubColors.txtDim),
+                onPressed: song == null
+                    ? null
+                    : () => dl == JobState.downloading
+                        ? s.downloads.cancel(song)
+                        : s.downloads.start(song),
+                tooltip: switch (dl) {
+                  JobState.downloading => '取消下载',
+                  JobState.done => '已下载',
+                  JobState.error => '重试下载',
+                  _ => '下载本曲',
+                },
+                icon: Icon(dlIcon, color: dlColor),
               ),
             ],
           ),
@@ -515,7 +561,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text('${song.name} - ${song.artist}',
+                                        Text([
+                                          song.name,
+                                          if (song.artist.isNotEmpty)
+                                            song.artist,
+                                        ].where((e) => e.isNotEmpty).join(' - '),
                                             style: TextStyle(
                                                 fontSize: HubFont.song,
                                                 fontWeight: cur
@@ -589,11 +639,18 @@ class _PlayButton extends StatelessWidget {
           color: HubColors.txt,
           shape: BoxShape.circle,
         ),
-        child: Icon(
-          hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          color: HubColors.onAccent,
-          size: 34,
-        ),
+        // 取直链/等前缀期间转圈，别让用户以为点按没生效。
+        child: hub.buffering
+            ? const Padding(
+                padding: EdgeInsets.all(18),
+                child: CircularProgressIndicator(
+                    strokeWidth: 3, color: HubColors.onAccent),
+              )
+            : Icon(
+                hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                color: HubColors.onAccent,
+                size: 34,
+              ),
       ),
     );
   }
