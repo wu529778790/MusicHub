@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/download_manager.dart';
 import 'downloads_page.dart';
 import 'favorites_page.dart';
 import 'mini_player.dart';
@@ -24,6 +25,62 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
   final _searchKey = GlobalKey<SearchPageState>();
+
+  /// 上一次看到的下载状态（检测「下载中 → 完成/失败」的跳变用于轻提示）。
+  final Map<String, JobState> _lastJobStates = {};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.services.downloads.addListener(_onDownloadsChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.services.downloads.removeListener(_onDownloadsChanged);
+    super.dispose();
+  }
+
+  void _onDownloadsChanged() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    for (final j in widget.services.downloads.allJobs) {
+      final key = DownloadManager.keyOf(j.song);
+      final prev = _lastJobStates[key];
+      _lastJobStates[key] = j.state;
+      if (prev != JobState.downloading) continue;
+      if (j.state == JobState.done) {
+        final name = j.song.artist.isEmpty
+            ? j.song.name
+            : '${j.song.name} - ${j.song.artist}';
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: HubColors.bgRaised,
+            duration: const Duration(seconds: 2),
+            content: Text('已下载：$name',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: HubFont.body, color: HubColors.txt)),
+          ));
+      } else if (j.state == JobState.error && j.error != '已取消') {
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: HubColors.bgRaised,
+            duration: const Duration(seconds: 3),
+            content: Text('下载失败：${j.song.name}（${j.error}）',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: HubFont.body, color: HubColors.danger)),
+          ));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

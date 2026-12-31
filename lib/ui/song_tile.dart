@@ -126,17 +126,23 @@ class SongTile extends StatelessWidget {
                     IconButton(
                       onPressed: onDownload,
                       visualDensity: VisualDensity.compact,
-                      tooltip: downloading ? '取消下载' : '下载',
+                      tooltip: downloading
+                          ? '取消下载'
+                          : job?.state == JobState.done
+                              ? '已下载'
+                              : job?.state == JobState.error
+                                  ? '下载失败，点此重试'
+                                  : '下载',
                       icon: Icon(
                         switch (job?.state) {
                           JobState.downloading => Icons.stop_rounded,
-                          JobState.done => Icons.check_circle_outline_rounded,
-                          JobState.error => Icons.error_outline_rounded,
+                          JobState.done => Icons.check_circle_rounded,
+                          JobState.error => Icons.refresh_rounded,
                           _ => Icons.download_rounded,
                         },
                         color: switch (job?.state) {
                           JobState.downloading => HubColors.txt,
-                          JobState.done => HubColors.barDone,
+                          JobState.done => HubColors.txt,
                           JobState.error => HubColors.danger,
                           _ => HubColors.txtDim,
                         },
