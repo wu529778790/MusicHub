@@ -92,7 +92,7 @@ class _PlayerPageState extends State<PlayerPage> {
             }
             return Column(
               children: [
-                _head(song),
+                _head(),
                 _art(song),
                 _meta(song),
                 Expanded(child: _lyrics()),
@@ -107,8 +107,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   // ---------- 顶部 ----------
-  Widget _head(Song? song) {
-    final kw = widget.services.engine.keyword;
+  Widget _head() {
     return Padding(
       padding:
           const EdgeInsets.symmetric(horizontal: HubSpace.s2, vertical: 4),
@@ -119,28 +118,6 @@ class _PlayerPageState extends State<PlayerPage> {
             tooltip: '收起',
             icon: const Icon(Icons.keyboard_arrow_down_rounded,
                 color: HubColors.txt),
-          ),
-          Expanded(
-            child: Text(
-              song == null
-                  ? '尚未播放'
-                  : (kw.isEmpty ? '正在播放' : '正在播放 · 来自「$kw」'),
-              textAlign: TextAlign.center,
-              style:
-                  TextStyle(fontSize: HubFont.cap, color: HubColors.txtDim),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          IconButton(
-            onPressed: song == null ? null : () => _showOptions(),
-            tooltip: '播放选项',
-            icon: const Icon(Icons.tune_rounded, color: HubColors.txt),
-          ),
-          IconButton(
-            onPressed: song == null ? null : () => _showQueue(),
-            tooltip: '播放队列',
-            icon: const Icon(Icons.queue_music_rounded, color: HubColors.txt),
           ),
         ],
       ),
@@ -552,21 +529,6 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _controls(HubPlayer hub, Song? song) {
     final s = widget.services;
     final fav = song != null && s.favorites.isFav(song);
-    // 下载本曲按钮跟任务状态走：下载中可取消、完成打勾、失败可重试。
-    final job = song == null ? null : s.downloads.jobOf(song);
-    final dl = job?.state ?? JobState.idle;
-    final dlIcon = switch (dl) {
-      JobState.downloading => Icons.stop_rounded,
-      JobState.done => Icons.check_circle_outline_rounded,
-      JobState.error => Icons.error_outline_rounded,
-      _ => Icons.download_rounded,
-    };
-    final dlColor = switch (dl) {
-      JobState.downloading => HubColors.txt,
-      JobState.done => HubColors.barDone,
-      JobState.error => HubColors.danger,
-      _ => HubColors.txtDim,
-    };
     return Padding(
       padding:
           const EdgeInsets.symmetric(horizontal: 34, vertical: HubSpace.s3),
@@ -605,18 +567,10 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ]),
               IconButton(
-                onPressed: song == null
-                    ? null
-                    : () => dl == JobState.downloading
-                        ? s.downloads.cancel(song)
-                        : s.downloads.start(song),
-                tooltip: switch (dl) {
-                  JobState.downloading => '取消下载',
-                  JobState.done => '已下载',
-                  JobState.error => '重试下载',
-                  _ => '下载本曲',
-                },
-                icon: Icon(dlIcon, color: dlColor),
+                onPressed: song == null ? null : () => _showQueue(),
+                tooltip: '播放队列',
+                icon: const Icon(Icons.queue_music_rounded,
+                    color: HubColors.txt),
               ),
             ],
           ),
@@ -647,146 +601,9 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  // ---------- 播放选项弹层（倍速 / 定时关闭） ----------
-  void _showOptions() {
-    final s = widget.services;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: HubColors.bgAlt,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(HubRadius.l)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: ListenableBuilder(
-            listenable: s.hub,
-            builder: (context, _) {
-              final hub = s.hub;
-              final timerOn = hub.sleepAt != null || hub.stopAfterCurrent;
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(
-                    20, HubSpace.s3, 20, HubSpace.s4),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: HubColors.border,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: HubSpace.s3),
-                    _sectionTitle('倍速'),
-                    const SizedBox(height: HubSpace.s2),
-                    Wrap(
-                      spacing: HubSpace.s2,
-                      children: [
-                        for (final sp in const [0.75, 1.0, 1.25, 1.5, 2.0])
-                          _optionChip(
-                            _speedText(sp),
-                            hub.speed == sp,
-                            () => hub.setSpeed(sp),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: HubSpace.s4),
-                    Row(
-                      children: [
-                        _sectionTitle('定时关闭'),
-                        const Spacer(),
-                        if (timerOn)
-                          GestureDetector(
-                            onTap: hub.clearSleep,
-                            child: Text('关闭定时',
-                                style: TextStyle(
-                                    fontSize: HubFont.cap,
-                                    color: HubColors.txtDim)),
-                          ),
-                      ],
-                    ),
-                    if (timerOn) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        hub.stopAfterCurrent
-                            ? '播完本曲后自动暂停'
-                            : '音乐将在约 ${_remainMinutes(hub.sleepAt!)} 分钟后暂停',
-                        style: TextStyle(
-                            fontSize: HubFont.cap, color: HubColors.txtDim),
-                      ),
-                    ],
-                    const SizedBox(height: HubSpace.s2),
-                    Wrap(
-                      spacing: HubSpace.s2,
-                      runSpacing: HubSpace.s2,
-                      children: [
-                        for (final m in const [15, 30, 60])
-                          _optionChip(
-                            '$m 分钟',
-                            hub.sleepDuration == Duration(minutes: m),
-                            () => hub.setSleepAfter(Duration(minutes: m)),
-                          ),
-                        _optionChip(
-                          '播完本曲',
-                          hub.stopAfterCurrent,
-                          hub.setStopAfterCurrent,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _sectionTitle(String text) => Text(
-        text,
-        style: TextStyle(
-            fontSize: HubFont.title,
-            fontWeight: FontWeight.w700,
-            color: HubColors.txt),
-      );
-
-  Widget _optionChip(String label, bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: on ? HubColors.txt : HubColors.bgCard,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: on ? HubColors.txt : HubColors.border),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: HubFont.body,
-            fontWeight: on ? FontWeight.w700 : FontWeight.w400,
-            color: on ? HubColors.onAccent : HubColors.txt,
-          ),
-        ),
-      ),
-    );
-  }
-
   static String _speedText(double s) {
     final t = s.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
     return '${t}x';
-  }
-
-  static int _remainMinutes(DateTime until) {
-    final secs = until.difference(DateTime.now()).inSeconds;
-    if (secs <= 0) return 0;
-    return (secs / 60).ceil();
   }
 
   // ---------- 队列弹层 ----------
