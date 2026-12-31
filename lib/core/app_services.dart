@@ -4,6 +4,7 @@
 /// 里的做法（切页不丢状态，播放跨页连续）。
 library;
 
+import 'app_settings.dart';
 import 'cover_cache.dart';
 import 'favorites.dart';
 import 'player.dart';
@@ -16,8 +17,10 @@ import 'updater.dart';
 
 class AppServices {
   final HttpSession session = HttpSession();
+  final AppSettings settings = AppSettings();
   late final SearchEngine engine = SearchEngine(session: session);
-  late final DownloadManager downloads = DownloadManager(session: session);
+  late final DownloadManager downloads =
+      DownloadManager(session: session, settings: settings);
   late final HubPlayer hub = HubPlayer(downloads: downloads, recent: recentPlayed);
   late final HomeFeed homeFeed = HomeFeed(session: session);
   final FavoritesStore favorites = FavoritesStore();
@@ -34,6 +37,7 @@ class AppServices {
     favorites.dispose();
     searchHistory.dispose();
     recentPlayed.dispose();
+    settings.dispose();
     updater.dispose();
     session.close();
   }

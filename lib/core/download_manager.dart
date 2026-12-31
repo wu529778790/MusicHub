@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_settings.dart';
 import 'download_store.dart';
 import 'downloader.dart';
 import 'heuristics.dart';
@@ -36,13 +37,19 @@ class DownloadJob {
 }
 
 class DownloadManager extends ChangeNotifier {
-  DownloadManager({required this.session, DownloadStore? store})
+  DownloadManager(
+      {required this.session, DownloadStore? store, this.settings})
       : _downloader = Downloader(),
         _store = store ?? DownloadStore();
 
   final HttpSession session;
   final Downloader _downloader;
   final DownloadStore _store;
+
+  /// 应用设置（命名顺序等）；null = 用默认「歌名 - 歌手」。
+  final AppSettings? settings;
+
+  String get _order => settings?.namingOrder ?? AppSettings.namingNameArtist;
 
   /// 引擎实例（更新器复用同一份分片下载引擎）。
   Downloader get downloader => _downloader;
@@ -144,8 +151,8 @@ class DownloadManager extends ChangeNotifier {
       // 一致」的文件，中断的半成品（大小不符）照常重下。
       if (song.hasSize && song.ext.isNotEmpty) {
         final dir = outDir ?? await _ensureOutDir();
-        final path =
-            '$dir${Platform.pathSeparator}${songBaseName(song)}.${song.ext}';
+        final path = '$dir${Platform.pathSeparator}'
+            '${songBaseName(song, order: _order)}.${song.ext}';
         final f = File(path);
         if (await f.exists() &&
             isCompleteFileSize(await f.length(), song.bytes)) {
@@ -219,7 +226,7 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _downloadTo(DownloadJob job, Song song, String url) async {
     final dir = outDir ?? await _ensureOutDir();
     final ext = song.ext.isEmpty ? extFromUrl(url) : song.ext;
-    final base = songBaseName(song);
+    final base = songBaseName(song, order: _order);
     final path = '$dir${Platform.pathSeparator}$base.$ext';
     // 先登记落盘路径再开下：播放器靠它找到「边下边播」的半成品文件。
     job.filePath = path;

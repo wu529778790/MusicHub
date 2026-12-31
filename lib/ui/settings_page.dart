@@ -1,12 +1,10 @@
-/// 设置页 —— 输出目录 / 命名 / 音源 / 内置行为的只读展示。
-///
-/// 输出目录与命名顺序由 DownloadManager/naming 层决定，此处先如实展示；
-/// 后续接配置项（P5）时把行尾换成可点控件。
+/// 设置页 —— 只放能改的东西与必要信息：文件命名顺序、输出目录、已启用音源、更新。
 library;
 
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/app_settings.dart';
 import '../core/updater.dart';
 import 'theme.dart';
 
@@ -35,13 +33,10 @@ class SettingsPage extends StatelessWidget {
             children: [
               _section('下载'),
               _row('输出目录', '系统下载目录（Android 回落 MusicHub/）'),
-              _row('文件命名', '歌名 - 歌手'),
+              _NamingOrderSetting(services: services),
               _section('音源'),
               _row('已启用', sources),
-              _row('试听片段过滤', '内置：按码率判据过滤，不入结果表'),
-              _section('播放'),
-              _row('边下边播', '文件前缀 ≥512KB 即开播，下载播放共用同一份落盘'),
-              _row('队列', '来自触发播放的那批搜索结果/收藏列表'),
+              _section('关于与更新'),
               _UpdateSection(services: services),
             ],
           ),
@@ -186,6 +181,73 @@ class _UpdateSection extends StatelessWidget {
     );
   }
 
-  Widget _sectionGap() => const SizedBox(height: 16);
+  Widget _sectionGap() => const SizedBox(height: 0);
+}
+
+/// 文件命名顺序：真实可改（立即影响后续下载落盘文件名与已下载复用判定）。
+class _NamingOrderSetting extends StatelessWidget {
+  const _NamingOrderSetting({required this.services});
+
+  final AppServices services;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = services.settings;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: HubColors.sep)),
+      ),
+      child: ListenableBuilder(
+        listenable: settings,
+        builder: (context, _) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('文件命名',
+                  style: TextStyle(fontSize: HubFont.song, color: HubColors.txt)),
+              const SizedBox(height: 3),
+              Text('已下载文件不变，之后新下载的歌按新顺序命名',
+                  style: TextStyle(
+                      fontSize: HubFont.cap, color: HubColors.txtDim)),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final o in AppSettings.namingOrders)
+                      ButtonSegment<String>(
+                        value: o,
+                        label: Text(AppSettings.namingOrderLabel(o),
+                            maxLines: 1,
+                            style: const TextStyle(fontSize: HubFont.body)),
+                      ),
+                  ],
+                  selected: {settings.namingOrder},
+                  onSelectionChanged: (v) {
+                    if (v.isNotEmpty) settings.setNamingOrder(v.first);
+                  },
+                  style: ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: WidgetStateProperty.resolveWith((st) =>
+                        st.contains(WidgetState.selected)
+                            ? HubColors.txt
+                            : HubColors.txtDim),
+                    backgroundColor: WidgetStateProperty.resolveWith((st) =>
+                        st.contains(WidgetState.selected)
+                            ? HubColors.bgSel
+                            : Colors.transparent),
+                    side: const WidgetStatePropertyAll(
+                        BorderSide(color: HubColors.border)),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
