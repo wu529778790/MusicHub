@@ -112,6 +112,33 @@ class HubPlayer extends ChangeNotifier {
           (_player.processingState == ProcessingState.loading ||
               _player.processingState == ProcessingState.buffering));
 
+  /// 点下播放到真正出声之间的准备期（取直链 + 等文件前缀）。
+  bool get preparing => _preparing;
+
+  /// 是否处于"需要给用户看正在忙"的状态（准备 / 追尾 / 播放器缓冲）。
+  bool get waiting => error.isEmpty && buffering;
+
+  /// 当前阶段的用户可读文案；空闲或失败时为空串。
+  String get loadingLabel {
+    if (error.isNotEmpty || current == null) return '';
+    if (!waiting) return '';
+    if (_chasing) return '缓冲中…';
+    if (_preparing) {
+      final job = downloads.jobOf(current!);
+      // 落盘路径出现前 = 还在取直链/下载任务起步；出现后 = 在等文件前缀。
+      if (job == null || job.filePath.isEmpty) return '正在获取音源…';
+      return '缓冲中…';
+    }
+    return '缓冲中…';
+  }
+
+  /// 失败态点重试（与 toggle 的区别：无效状态下也能明确触发）。
+  Future<void> retry() async {
+    final song = current;
+    if (song == null) return;
+    await play(song);
+  }
+
   /// play() 从点下到 setAudioSource 完成之间的准备期（含等下载前缀）。
   bool _preparing = false;
 

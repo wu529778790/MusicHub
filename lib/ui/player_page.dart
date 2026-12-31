@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';
+import '../core/play_error.dart';
 import '../core/player.dart';
 import '../core/song.dart';
 import '../core/sources/registry.dart';
@@ -45,6 +46,7 @@ class _PlayerPageState extends State<PlayerPage> {
   // ---- 歌词状态 ----
   String _lyricKey = '';
   List<LyricLine> _lyricLines = const [];
+  bool _lyricLoading = false;
 
   /// 当前行号用 ValueNotifier（播放进度每帧都来，setState 会撞上 build 期）。
   final _curLine = ValueNotifier<int>(-1);
@@ -126,6 +128,7 @@ class _PlayerPageState extends State<PlayerPage> {
               if (song != null && _songKey(song) != _lyricKey) {
                 _lyricKey = _songKey(song);
                 _lyricLines = const [];
+                _lyricLoading = true;
                 _curLine.value = -1;
                 _lastScrollCur = -1;
                 _loadLyric(song);
@@ -222,6 +225,15 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _meta(Song? song) {
     final hub = widget.services.hub;
     final failed = hub.error.isNotEmpty;
+    final loading = hub.loadingLabel;
+    final meta = [
+      if (song != null && song.artist.isNotEmpty) song.artist,
+      if (loading.isNotEmpty)
+        loading
+      else if (song != null && song.ext.isNotEmpty)
+        song.ext.toUpperCase(),
+      if (hub.speed != 1.0) _speedText(hub.speed),
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(top: 20),
       child: Column(
@@ -237,23 +249,54 @@ class _PlayerPageState extends State<PlayerPage> {
           ),
           const SizedBox(height: 5),
           Text(
-            failed
-                ? '播放失败：${hub.error}（点播放重试）'
-                : song == null
-                    ? '点搜索结果里的任意一行开始'
-                    : [
-                        if (song.artist.isNotEmpty) song.artist,
-                        if (song.ext.isNotEmpty) song.ext.toUpperCase(),
-                        hub.buffering ? '缓冲中…' : '边下边播',
-                        if (hub.speed != 1.0) _speedText(hub.speed),
-                      ].join(' · '),
+            song == null ? '点搜索结果里的任意一行开始' : meta,
             style: TextStyle(
-                fontSize: HubFont.body,
-                color: failed ? HubColors.danger : HubColors.txtDim),
+                fontSize: HubFont.body, color: HubColors.txtDim),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
           ),
+          if (failed) ...[
+            const SizedBox(height: 10),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 28),
+              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+              decoration: BoxDecoration(
+                color: HubColors.bgCard,
+                borderRadius: BorderRadius.circular(HubRadius.s),
+                border: Border.all(
+                    color: HubColors.danger.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      size: 16, color: HubColors.danger),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      friendlyPlayError(hub.error),
+                      style: const TextStyle(
+                          fontSize: HubFont.cap,
+                          color: HubColors.danger),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  TextButton(
+                    onPressed: () => hub.retry(),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(44, 30),
+                    ),
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -263,6 +306,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _lyrics() {
     final lines = _lyricLines;
     if (lines.isEmpty) {
+      if (_lyricLoading) return const _LyricSkeleton();
       return Center(
         child: Text('暂无歌词',
             style:
@@ -374,9 +418,12 @@ class _PlayerPageState extends State<PlayerPage> {
           : await src
               .lyric(s.session, song, 'both')
               .timeout(const Duration(seconds: 10));
-      if (_lyricKey != _songKey(song)) return;
+      if (!mounted || _lyricKey != _songKey(song)) return;
       final parsed = parseLrc(text);
-      setState(() => _lyricLines = parsed);
+      setState(() {
+        _lyricLoading = false;
+        _lyricLines = parsed;
+      });
       if (parsed.isNotEmpty) {
         // 歌词到位后先把首行/当前行滚到正中（不然会贴在顶部或底部）。
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -386,8 +433,11 @@ class _PlayerPageState extends State<PlayerPage> {
         });
       }
     } catch (_) {
-      if (_lyricKey == _songKey(song)) {
-        setState(() => _lyricLines = const []);
+      if (mounted && _lyricKey == _songKey(song)) {
+        setState(() {
+          _lyricLoading = false;
+          _lyricLines = const [];
+        });
       }
     }
   }
@@ -815,7 +865,8 @@ class _PlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 缓冲转圈画在进度条小点上，大按钮只保留播放/暂停图标，不再套外圈。
+    // 准备/缓冲中把大按钮换成转圈（点下去立刻有反馈），播放中才显示暂停。
+    final waiting = hub.waiting && !hub.playing;
     return GestureDetector(
       onTap: hub.current == null ? null : hub.toggle,
       child: SizedBox(
@@ -829,12 +880,77 @@ class _PlayButton extends StatelessWidget {
               color: HubColors.txt,
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              hub.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: HubColors.onAccent,
-              size: 34,
-            ),
+            alignment: Alignment.center,
+            child: waiting
+                ? const SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.8,
+                      color: HubColors.onAccent,
+                    ),
+                  )
+                : Icon(
+                    hub.playing
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: HubColors.onAccent,
+                    size: 34,
+                  ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 歌词加载占位：几行脉冲灰条，避免切歌瞬间闪「暂无歌词」。
+class _LyricSkeleton extends StatefulWidget {
+  const _LyricSkeleton();
+
+  @override
+  State<_LyricSkeleton> createState() => _LyricSkeletonState();
+}
+
+class _LyricSkeletonState extends State<_LyricSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const widths = [0.52, 0.68, 0.44, 0.6, 0.36];
+    return Center(
+      child: FadeTransition(
+        opacity: Tween<double>(begin: 0.3, end: 0.85).animate(
+          CurvedAnimation(parent: _c, curve: Curves.easeInOut),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final w in widths)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: FractionallySizedBox(
+                  widthFactor: w,
+                  child: Container(
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: HubColors.bgHover,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

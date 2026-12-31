@@ -5,6 +5,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/play_error.dart';
 import '../core/song.dart';
 import 'cover_image.dart';
 import 'player_page.dart';
@@ -60,15 +61,13 @@ class MiniPlayer extends StatelessWidget {
                             overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
-                          hub.error.isEmpty
-                              ? hub.buffering
-                                  ? '缓冲中…'
-                                  : [
-                                      if (song.ext.isNotEmpty)
-                                        song.ext.toUpperCase(),
-                                      '边下边播',
-                                    ].join(' · ')
-                              : '播放失败：${hub.error}',
+                          hub.error.isNotEmpty
+                              ? friendlyPlayError(hub.error)
+                              : hub.loadingLabel.isNotEmpty
+                                  ? hub.loadingLabel
+                                  : (song.ext.isEmpty
+                                      ? '正在播放'
+                                      : song.ext.toUpperCase()),
                           style: TextStyle(
                               fontSize: HubFont.cap,
                               color: hub.error.isEmpty
@@ -84,12 +83,21 @@ class MiniPlayer extends StatelessWidget {
                     onPressed: hub.toggle,
                     visualDensity: VisualDensity.compact,
                     tooltip: hub.playing ? '暂停' : '播放',
-                    icon: Icon(
-                      hub.playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: HubColors.txt,
-                    ),
+                    icon: hub.waiting && !hub.playing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: HubColors.txt,
+                            ),
+                          )
+                        : Icon(
+                            hub.playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            color: HubColors.txt,
+                          ),
                   ),
                   IconButton(
                     onPressed: hub.hasNext ? hub.next : null,
