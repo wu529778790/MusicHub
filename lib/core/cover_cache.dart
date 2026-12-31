@@ -33,7 +33,7 @@ class CoverCache {
   final Map<String, DateTime> _bytesFailAt = {};
   static const _maxBytesCache = 160;
 
-  /// 取封面图原始字节（带内存缓存 + 失败负缓存）。
+  /// 取封面图原始字节（带内存 LRU 缓存 + 失败负缓存）。
   Future<Uint8List?> bytesOf(String raw) {
     final url = _https(raw);
     if (url.isEmpty) return Future.value(null);
@@ -45,12 +45,23 @@ class CoverCache {
       _bytesFailAt.remove(url);
       _bytes.remove(url);
     }
-    if (_bytes.length > _maxBytesCache) _bytes.clear();
-    return _bytes.putIfAbsent(url, () async {
-      final b = await _fetchBytes(raw);
+    // 命中就挪到队尾（最近使用）。
+    final hit = _bytes.remove(url);
+    if (hit != null) {
+      _bytes[url] = hit;
+      return hit;
+    }
+    // 容量满了只淘汰最久未用的一张，不整批清空——整批清空会让长列表滚动
+    // 时整屏封面重新请求、闪烁。
+    while (_bytes.length >= _maxBytesCache) {
+      _bytes.remove(_bytes.keys.first);
+    }
+    final future = _fetchBytes(raw).then((b) {
       if (b == null) _bytesFailAt[url] = DateTime.now();
       return b;
     });
+    _bytes[url] = future;
+    return future;
   }
 
   Future<Uint8List?> _fetchBytes(String raw) async {

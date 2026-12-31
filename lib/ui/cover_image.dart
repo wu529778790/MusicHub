@@ -38,6 +38,16 @@ class CoverImage extends StatelessWidget {
           bytes,
           fit: fit,
           gaplessPlayback: true,
+          // 首次解码完成淡入（180ms），避免整屏封面同时"啪"地弹出来。
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded) return child;
+            return AnimatedOpacity(
+              opacity: frame == null ? 0 : 1,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              child: child,
+            );
+          },
           errorBuilder: (_, _, _) => placeholder,
         );
       },

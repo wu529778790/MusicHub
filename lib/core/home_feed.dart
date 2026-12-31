@@ -10,6 +10,7 @@
 ///   · 接口失败静默降级（对应板块隐藏/空态），不阻断首页其余内容。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -185,18 +186,40 @@ class HomeFeed extends ChangeNotifier {
   bool loading = false;
   bool loaded = false;
 
+  /// 整页加载失败（首页两块都没拿到且请求失败）时给用户看的提示；正常为空。
+  String error = '';
+
   final Map<String, List<Song>> _playlistCache = {};
 
-  // 歌手头像（首次点名时才查，会话内缓存；串行排队避免并发太多被接口限流，
-  // 失败不缓存，下次重建可重试）。
+  // 歌手头像（首次点名时才查，会话内缓存；最多 4 路并发——串行排队会让
+  // 展开 36 位时要等几十秒，无限并发又容易被接口限流。失败不缓存可重试）。
   final Map<String, Future<String>> _avatarCache = {};
-  Future<void> _avatarQueue = Future<void>.value();
+  static const int _avatarMaxActive = 4;
+  int _avatarActive = 0;
+  final List<Completer<void>> _avatarWaiters = [];
+
+  Future<T> _avatarSlot<T>(Future<T> Function() run) async {
+    while (_avatarActive >= _avatarMaxActive) {
+      final c = Completer<void>();
+      _avatarWaiters.add(c);
+      await c.future;
+    }
+    _avatarActive++;
+    try {
+      return await run();
+    } finally {
+      _avatarActive--;
+      if (_avatarWaiters.isNotEmpty) {
+        _avatarWaiters.removeAt(0).complete();
+      }
+    }
+  }
 
   /// 歌手头像 URL（网易云歌手搜索 type=100 取 picUrl，200 档）。
   /// 取不到返回空串，UI 回退首字头像。
   Future<String> singerAvatar(String name) {
     return _avatarCache.putIfAbsent(name, () {
-      final next = _avatarQueue.then((_) async {
+      return _avatarSlot(() async {
         try {
           final resp = await session.get(
             // /api/search/get/web 很快会回 405「操作频繁」，用老的 /api/search/get 稳。
@@ -215,8 +238,6 @@ class HomeFeed extends ChangeNotifier {
         _avatarCache.remove(name);
         return '';
       });
-      _avatarQueue = next.then((_) {}, onError: (_) {});
-      return next;
     });
   }
 
@@ -225,36 +246,45 @@ class HomeFeed extends ChangeNotifier {
     if (loading) return;
     if (loaded && !force) return;
     loading = true;
+    error = '';
     notifyListeners();
-    await Future.wait([_loadPlaylists(), _loadHotSongs()]);
+    final results = await Future.wait([_loadPlaylists(), _loadHotSongs()]);
     loading = false;
     loaded = true;
+    // 两块都失败且手上一份数据都没有 → 首页失败态（带重试）；有任一块成功
+    // 或已有旧数据就正常显示，不让单块抖动把整页变成错误页。
+    if (!results.any((ok) => ok) && playlists.isEmpty && hotSongs.isEmpty) {
+      error = '网络不太顺，首页推荐没加载出来';
+    }
     notifyListeners();
   }
 
-  Future<void> _loadPlaylists() async {
+  Future<bool> _loadPlaylists() async {
     try {
       final resp = await session.get(
           '$_base/api/personalized/playlist?limit=6',
           headers: _headers,
           timeout: const Duration(seconds: 10));
-      if (!resp.ok) return;
+      if (!resp.ok) return false;
       final list = parseRecommendedPlaylists(jsonDecode(resp.body));
-      if (list.isNotEmpty) playlists = list;
+      if (list.isEmpty) return false;
+      playlists = list;
+      return true;
     } catch (e) {
       debugPrint('[HomeFeed] 推荐歌单加载失败：$e');
+      return false;
     }
   }
 
-  Future<void> _loadHotSongs() async {
+  Future<bool> _loadHotSongs() async {
     try {
       final resp = await session.get(
           '$_base/api/personalized/newsong?limit=6',
           headers: _headers,
           timeout: const Duration(seconds: 10));
-      if (!resp.ok) return;
+      if (!resp.ok) return false;
       final base = parseNewsongSongs(jsonDecode(resp.body));
-      if (base.isEmpty) return;
+      if (base.isEmpty) return false;
       final sizes = await batchSizes(session, [for (final s in base) s.id]);
       final rows = <Song>[];
       for (final s in base) {
@@ -274,9 +304,12 @@ class HomeFeed extends ChangeNotifier {
         ));
       }
       final kept = keepDownloadable(rows);
-      if (kept.isNotEmpty) hotSongs = List.unmodifiable(kept);
+      if (kept.isEmpty) return false;
+      hotSongs = List.unmodifiable(kept);
+      return true;
     } catch (e) {
       debugPrint('[HomeFeed] 热门新歌加载失败：$e');
+      return false;
     }
   }
 

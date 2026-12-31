@@ -303,52 +303,106 @@ class SearchPageState extends State<SearchPage> {
     final s = widget.services;
     final feed = s.homeFeed;
     final hot = feed.hotSongs;
-    return ListView(
-      padding: const EdgeInsets.only(top: HubSpace.s3, bottom: HubSpace.s4),
-      children: [
-        if (feed.playlists.isNotEmpty) ...[
-          _padded(_sectionHead('推荐歌单')),
-          _playlistRow(feed.playlists),
-          const SizedBox(height: HubSpace.s4),
+    final hasSections = feed.playlists.isNotEmpty || hot.isNotEmpty;
+    final loading = feed.loading || !feed.loaded;
+    final showSkeleton = loading && !hasSections;
+    return RefreshIndicator(
+      color: HubColors.txt,
+      backgroundColor: HubColors.bgAlt,
+      onRefresh: () => feed.load(force: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(top: HubSpace.s3, bottom: HubSpace.s4),
+        children: [
+          if (showSkeleton)
+            const _HomeSkeleton()
+          else ...[
+            if (feed.error.isNotEmpty)
+              _homeError(feed.error)
+            else if (!hasSections)
+              _padded(Padding(
+                padding: const EdgeInsets.only(bottom: HubSpace.s4),
+                child: Text('推荐内容暂时没拉到，下拉刷新试试',
+                    style: TextStyle(
+                        fontSize: HubFont.cap, color: HubColors.txtDim)),
+              )),
+            if (feed.playlists.isNotEmpty) ...[
+              _padded(_sectionHead('推荐歌单')),
+              _playlistRow(feed.playlists),
+              const SizedBox(height: HubSpace.s4),
+            ],
+            if (hot.isNotEmpty) ...[
+              _padded(_sectionHead('热门新歌')),
+              _hotRow(hot),
+              const SizedBox(height: HubSpace.s4),
+            ],
+          ],
+          _padded(_sectionHead(
+            '热门歌手',
+            trailing: _singersExpanded ? null : '查看全部 ›',
+            onTap: _singersExpanded
+                ? null
+                : () => setState(() => _singersExpanded = true),
+          )),
+          if (_singersExpanded)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  // 6 列 × 6 行（36 位）：列宽按可用宽度均分，正好铺满横向，
+                  // 不留半行/右侧空隙。
+                  const cols = 6;
+                  const gap = HubSpace.s2;
+                  final itemW =
+                      (c.maxWidth - gap * (cols - 1)) / cols - 0.01;
+                  final size = itemW < 52 ? itemW : 52.0;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: HubSpace.s2,
+                    children: [
+                      for (final name in _allSingers)
+                        _singerAvatar(name, width: itemW, size: size),
+                    ],
+                  );
+                },
+              ),
+            )
+          else
+            _singerRow(_allSingers.take(_singersCollapsed).toList()),
         ],
-        if (hot.isNotEmpty) ...[
-          _padded(_sectionHead('热门新歌')),
-          _hotRow(hot),
-          const SizedBox(height: HubSpace.s4),
-        ],
-        _padded(_sectionHead(
-          '热门歌手',
-          trailing: _singersExpanded ? null : '查看全部 ›',
-          onTap: _singersExpanded
-              ? null
-              : () => setState(() => _singersExpanded = true),
-        )),
-        if (_singersExpanded)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-            child: LayoutBuilder(
-              builder: (context, c) {
-                // 6 列 × 6 行（36 位）：列宽按可用宽度均分，正好铺满横向，
-                // 不留半行/右侧空隙。
-                const cols = 6;
-                const gap = HubSpace.s2;
-                final itemW =
-                    (c.maxWidth - gap * (cols - 1)) / cols - 0.01;
-                final size = itemW < 52 ? itemW : 52.0;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: HubSpace.s2,
-                  children: [
-                    for (final name in _allSingers)
-                      _singerAvatar(name, width: itemW, size: size),
-                  ],
-                );
-              },
+      ),
+    );
+  }
+
+  Widget _homeError(String msg) {
+    final feed = widget.services.homeFeed;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          HubSpace.s4, HubSpace.s2, HubSpace.s4, HubSpace.s4),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+        decoration: BoxDecoration(
+          color: HubColors.bgCard,
+          borderRadius: BorderRadius.circular(HubRadius.m),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.cloud_off_rounded,
+                size: 18, color: HubColors.txtDim),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(msg,
+                  style: TextStyle(
+                      fontSize: HubFont.body, color: HubColors.txt)),
             ),
-          )
-        else
-          _singerRow(_allSingers.take(_singersCollapsed).toList()),
-      ],
+            TextButton(
+              onPressed:
+                  feed.loading ? null : () => feed.load(force: true),
+              child: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -615,4 +669,102 @@ class SearchPageState extends State<SearchPage> {
       s.downloads.start(row);
     }
   }
+}
+
+/// 首页首屏骨架：与真实板块同构（标题条 + 横向卡片 + 歌手圆），整体一套脉冲，
+/// 数据到了就地替换，不出现"先空白再突然弹出"的跳版。
+class _HomeSkeleton extends StatefulWidget {
+  const _HomeSkeleton();
+
+  @override
+  State<_HomeSkeleton> createState() => _HomeSkeletonState();
+}
+
+class _HomeSkeletonState extends State<_HomeSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.35, end: 0.9).animate(
+        CurvedAnimation(parent: _c, curve: Curves.easeInOut),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _head(),
+          _cardRow(112, 3),
+          const SizedBox(height: HubSpace.s4),
+          _head(),
+          _cardRow(104, 4),
+          const SizedBox(height: HubSpace.s4),
+          _head(width: 72),
+          const SizedBox(height: HubSpace.s2),
+          SizedBox(
+            height: 84,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+              itemCount: 6,
+              separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s3),
+              itemBuilder: (_, _) => Column(
+                children: [
+                  _box(56, 56, 28),
+                  const SizedBox(height: 8),
+                  _box(40, 9, 4),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _head({double width = 64}) => Padding(
+        padding: const EdgeInsets.fromLTRB(
+            HubSpace.s4, 0, HubSpace.s4, HubSpace.s2),
+        child: _box(width, 14, 5),
+      );
+
+  Widget _cardRow(double size, int count) => SizedBox(
+        height: size + 48,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+          itemCount: count,
+          separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s2),
+          itemBuilder: (_, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _box(size, size, 12),
+              const SizedBox(height: 8),
+              _box(size * 0.82, 11, 5),
+              const SizedBox(height: 6),
+              _box(size * 0.5, 9, 4),
+            ],
+          ),
+        ),
+      );
+
+  Widget _box(double w, double h, double r) => Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          color: HubColors.bgHover,
+          borderRadius: BorderRadius.circular(r),
+        ),
+      );
 }
