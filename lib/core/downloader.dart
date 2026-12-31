@@ -45,8 +45,38 @@ class Downloader {
   final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15);
 
-  /// Range 分片下载 + 断点续传。返回落盘文件。
+  /// 入口：http 明文直链先升 https 重下（Android 默认拦明文请求；三大 CDN
+  /// 均支持 https，2026-12-31 实测酷我/酷狗/网易同链双协议都 206），失败回退
+  /// 原链接（配 manifest usesCleartextTraffic 兜底 http-only 的源）。
+  /// 断点续传文件同名同内容，半成品追加无缝衔接。
   Future<File> download(
+    String url,
+    String savePath, {
+    void Function(DownloadProgress)? onProgress,
+    CancelToken? cancel,
+  }) async {
+    if (url.startsWith('http://') && !_isIpOrLocal(url)) {
+      try {
+        return await _downloadImpl(
+            url.replaceFirst('http://', 'https://'), savePath,
+            onProgress: onProgress, cancel: cancel);
+      } catch (e) {
+        if (cancel?.isCancelled ?? false) rethrow;
+      }
+    }
+    return _downloadImpl(url, savePath,
+        onProgress: onProgress, cancel: cancel);
+  }
+
+  /// IP 直连/本地测试地址不升级（假 CDN 测试服务全在 127.0.0.1 上）。
+  static bool _isIpOrLocal(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.isEmpty ||
+        host == 'localhost' ||
+        RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host);
+  }
+
+  Future<File> _downloadImpl(
     String url,
     String savePath, {
     void Function(DownloadProgress)? onProgress,
