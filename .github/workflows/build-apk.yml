@@ -12,9 +12,9 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
-# GITHUB_TOKEN 需要写 actions 权限才能删除旧构件。
+# GITHUB_TOKEN 权限：删除旧构件（actions:write）+ 发布 Release（contents:write）。
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -43,6 +43,24 @@ jobs:
           name: MusicHub-apk-${{ github.sha }}
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+      # 发布到 GitHub Release（tag = v<pubspec 版本>）：app 内在线更新的数据源。
+      # 同版本重跑 → 复用已有 Release 并覆盖 APK；版本没变则 Release 不新增，
+      # 手机端在线更新靠「pubspec 版本 bump → 新 tag」驱动。
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          APK: build/app/outputs/flutter-apk/app-release.apk
+        run: |
+          VERSION=$(grep -E '^version:' pubspec.yaml | cut -d' ' -f2 | cut -d'+' -f1)
+          TAG="v$VERSION"
+          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" \
+              --title "$TAG" \
+              --notes "自动构建 ${GITHUB_SHA::7}，$(date -u '+%Y-%m-%d %H:%M UTC')"
+          fi
+          gh release upload "$TAG" "$APK" -R "$REPO" --clobber
 
       # 只保留最新 3 个 APK 构件（按创建时间倒序，其余删除），控制存储占用。
       - name: 清理旧构件（只留最新 3 个）

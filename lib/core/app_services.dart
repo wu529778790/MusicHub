@@ -11,6 +11,7 @@ import 'recent_searches.dart';
 import 'download_manager.dart';
 import 'search_engine.dart';
 import 'sources/http_session.dart';
+import 'updater.dart';
 
 class AppServices {
   final HttpSession session = HttpSession();
@@ -20,6 +21,7 @@ class AppServices {
   final FavoritesStore favorites = FavoritesStore();
   final RecentSearches recent = RecentSearches();
   late final CoverCache covers = CoverCache(session);
+  late final Updater updater = Updater(downloads.downloader);
 
   void disposeAll() {
     hub.dispose();
@@ -27,6 +29,7 @@ class AppServices {
     engine.dispose();
     favorites.dispose();
     recent.dispose();
+    updater.dispose();
     session.close();
   }
 }

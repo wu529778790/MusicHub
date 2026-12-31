@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
+import '../core/updater.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -41,6 +42,7 @@ class SettingsPage extends StatelessWidget {
               _section('播放'),
               _row('边下边播', '文件前缀 ≥512KB 即开播，下载播放共用同一份落盘'),
               _row('队列', '来自触发播放的那批搜索结果/收藏列表'),
+              _UpdateSection(services: services),
             ],
           ),
         ),
@@ -80,3 +82,110 @@ class SettingsPage extends StatelessWidget {
     );
   }
 }
+
+/// 版本与在线更新：检查 GitHub 最新 Release → 下载 → 唤起安装。
+class _UpdateSection extends StatelessWidget {
+  const _UpdateSection({required this.services});
+
+  final AppServices services;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: services.updater,
+      builder: (context, _) {
+        final u = services.updater;
+        final (title, desc, onTap, color) = switch (u.phase) {
+          UpdatePhase.idle => (
+              '检查更新',
+              u.currentVersion.isEmpty ? '连网后检查是否有新版本' : '当前版本 v${u.currentVersion}',
+              () => u.check(),
+              HubColors.txt,
+            ),
+          UpdatePhase.checking => ('检查更新', '检查中…', null, HubColors.txt),
+          UpdatePhase.upToDate => (
+              '检查更新',
+              '已是最新 v${u.currentVersion}，再点可复查',
+              () => u.check(),
+              HubColors.txt,
+            ),
+          UpdatePhase.available => (
+              '发现新版本 v${u.latestVersion}',
+              '当前 v${u.currentVersion}，点此下载更新（约几十 MB）',
+              () => u.download(),
+              HubColors.barDone,
+            ),
+          UpdatePhase.downloading => (
+              '下载更新 v${u.latestVersion}',
+              u.progress == null ? '准备中…' : '下载中 ${(u.progress! * 100).toStringAsFixed(0)}%',
+              null,
+              HubColors.txt,
+            ),
+          UpdatePhase.ready => (
+              '安装 v${u.latestVersion}',
+              '下载完成，点此安装（系统会询问「未知来源」授权）',
+              () => u.install(),
+              HubColors.barDone,
+            ),
+          UpdatePhase.error => (
+              '检查/下载失败',
+              '${u.error}（点此重试检查）',
+              () => u.check(),
+              HubColors.danger,
+            ),
+        };
+        return Column(
+          children: [
+            _sectionGap(),
+            InkWell(
+              onTap: onTap,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+                decoration: const BoxDecoration(
+                  border: Border(bottom: BorderSide(color: HubColors.sep)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title,
+                              style: TextStyle(
+                                  fontSize: HubFont.song, color: color)),
+                          const SizedBox(height: 3),
+                          Text(desc,
+                              style: TextStyle(
+                                  fontSize: HubFont.cap,
+                                  color: HubColors.txtDim)),
+                          if (u.phase == UpdatePhase.downloading &&
+                              u.progress != null) ...[
+                            const SizedBox(height: 8),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(2),
+                              child: LinearProgressIndicator(
+                                value: u.progress,
+                                minHeight: 2,
+                                backgroundColor: HubColors.barTrack,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded,
+                        color: HubColors.txtDim),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _sectionGap() => const SizedBox(height: 16);
+}
+

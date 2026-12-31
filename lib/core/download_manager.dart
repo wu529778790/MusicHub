@@ -38,6 +38,9 @@ class DownloadManager extends ChangeNotifier {
   final HttpSession session;
   final Downloader _downloader;
 
+  /// 引擎实例（更新器复用同一份分片下载引擎）。
+  Downloader get downloader => _downloader;
+
   /// 下载输出目录；null = 启动时由 [_ensureOutDir] 决定（系统下载目录，
   /// 拿不到回落应用文档目录）。
   String? outDir;
