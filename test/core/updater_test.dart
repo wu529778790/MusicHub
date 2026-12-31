@@ -46,14 +46,33 @@ void main() {
     });
   });
 
-  group('updateApkFileName', () {
+  group('updatePackageFileName', () {
     test('按 tag 生成独立文件名', () {
-      expect(updateApkFileName('v1.0.7'), 'musichub_update_v1.0.7.apk');
-      expect(updateApkFileName('v1.0.7'), isNot(updateApkFileName('v1.0.8')));
+      expect(updatePackageFileName('v1.0.7', isWindows: false),
+          'musichub_update_v1.0.7.apk');
+      expect(updatePackageFileName('v1.0.7', isWindows: false),
+          isNot(updatePackageFileName('v1.0.8', isWindows: false)));
+    });
+    test('平台决定扩展名', () {
+      expect(updatePackageFileName('v1.0.7', isWindows: true),
+          'musichub_update_v1.0.7.zip');
+      expect(updatePackageFileName('v1.0.7', isWindows: true),
+          isNot(updatePackageFileName('v1.0.7', isWindows: false)));
     });
     test('非法字符替换、空 tag 兜底', () {
-      expect(updateApkFileName('../v1/0'), 'musichub_update_.._v1_0.apk');
-      expect(updateApkFileName('  '), 'musichub_update_unknown.apk');
+      expect(updatePackageFileName('../v1/0', isWindows: false),
+          'musichub_update_.._v1_0.apk');
+      expect(updatePackageFileName('  ', isWindows: true),
+          'musichub_update_unknown.zip');
+    });
+  });
+
+  group('releaseAssetName', () {
+    test('Android=arm64 APK，Windows=x64 zip，tag 一致', () {
+      expect(releaseAssetName('v1.0.1', isWindows: false),
+          'MusicHub-v1.0.1-arm64.apk');
+      expect(releaseAssetName('v1.0.1', isWindows: true),
+          'MusicHub-v1.0.1-windows-x64.zip');
     });
   });
 

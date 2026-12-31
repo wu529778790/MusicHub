@@ -92,7 +92,7 @@ class _UpdateDialog extends StatelessWidget {
       UpdatePhase.downloading => u.progress == null
           ? '正在准备下载…'
           : '正在下载 ${(u.progress! * 100).toStringAsFixed(0)}%',
-      UpdatePhase.ready => '下载完成，正在打开安装器…',
+      UpdatePhase.ready => '下载完成，正在准备安装…',
       UpdatePhase.error => '${u.error}（点「以后再说」关闭，可到设置里重试）',
       _ => '',
     };

@@ -1,5 +1,8 @@
-/// 在线更新 —— 查 GitHub 最新 Release（APK 随每次 push 自动发布）→
-/// 版本比较 → 分片下载 → 唤起系统安装器。
+/// 在线更新 —— 查 GitHub 最新 Release（更新包随每次 push 自动发布）→
+/// 版本比较 → 分片下载 → 安装。
+///
+/// Android：下载 APK → open_filex 唤起系统安装器；
+/// Windows：下载 zip → 解压到临时目录 → 资源管理器打开（手动换新版）。
 ///
 /// 版本口径：Release tag = `v<pubspec version>`（CI 从 pubspec.yaml 读），
 /// 本机版本取 package_info（Android versionName）。
@@ -8,6 +11,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -39,11 +43,18 @@ List<int> _parts(String v) {
   ];
 }
 
+/// Release 更新资产名（CI 侧固定命名，app 直接按 tag 拼 URL）。
+/// Android=arm64 APK，Windows=x64 zip（免安装便携包）。
+String releaseAssetName(String tag, {required bool isWindows}) => isWindows
+    ? 'MusicHub-$tag-windows-x64.zip'
+    : 'MusicHub-$tag-arm64.apk';
+
 /// 更新包临时文件名（按 tag 隔离，避免旧版本残留文件被断点续传接着写）。
 /// 只保留安全字符，防止奇葩 tag 带出路径分隔符。
-String updateApkFileName(String tag) {
+String updatePackageFileName(String tag, {required bool isWindows}) {
   final safe = tag.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-  return 'musichub_update_${safe.isEmpty ? 'unknown' : safe}.apk';
+  final ext = isWindows ? 'zip' : 'apk';
+  return 'musichub_update_${safe.isEmpty ? 'unknown' : safe}.$ext';
 }
 
 /// 已有本地文件能否直接续传：只有远端总长已知且与本地长度完全一致才复用。
@@ -72,6 +83,8 @@ class Updater extends ChangeNotifier {
 
   static const repo = 'wu529778790/MusicHub';
 
+  bool get _isWindows => Platform.isWindows;
+
   UpdatePhase phase = UpdatePhase.idle;
   String error = '';
 
@@ -83,7 +96,7 @@ class Updater extends ChangeNotifier {
   /// 下载进度（0~1）。
   double? progress;
 
-  /// 已下载好的 APK 路径（ready 态安装用）。
+  /// 已下载好的更新包路径（ready 态安装用）。
   String apkPath = '';
 
   /// 本机版本（首场检查时取一次）。
@@ -99,12 +112,12 @@ class Updater extends ChangeNotifier {
     try {
       final info = await PackageInfo.fromPlatform();
       currentVersion = info.version;
-      final (tag, apk) = await _locateLatest();
+      final (tag, pkg) = await _locateLatest();
       latestVersion = tag;
-      apkUrl = apk;
+      apkUrl = pkg;
       releaseUrl = 'https://github.com/$repo/releases/tag/$tag';
       if (latestVersion.isEmpty || apkUrl.isEmpty) {
-        throw Exception('Release 里没有找到 APK');
+        throw Exception('Release 里没有找到更新包');
       }
       phase = isNewerVersion(latestVersion, currentVersion)
           ? UpdatePhase.available
@@ -116,7 +129,7 @@ class Updater extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 下载新 APK（断点续传引擎复用，进度条走 [progress]）。
+  /// 下载新更新包（断点续传引擎复用，进度条走 [progress]）。
   Future<void> download() async {
     if (apkUrl.isEmpty || phase == UpdatePhase.downloading) return;
     phase = UpdatePhase.downloading;
@@ -125,17 +138,16 @@ class Updater extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await getTemporaryDirectory();
-      final fileName = updateApkFileName(latestVersion);
+      final fileName = updatePackageFileName(latestVersion,
+          isWindows: _isWindows);
       final path = '${dir.path}${Platform.pathSeparator}$fileName';
-      // 清掉旧命名/旧版本的更新包（v1.0.6 时代的 musichub_update.apk 等）。
+      // 清掉旧命名/旧版本的更新包与解压残留目录。
       await for (final ent in dir.list()) {
-        if (ent is File) {
-          final name = ent.uri.pathSegments.last;
-          if (name.startsWith('musichub_update') && name != fileName) {
-            try {
-              await ent.delete();
-            } catch (_) {}
-          }
+        final name = ent.uri.pathSegments.last;
+        if (name.startsWith('musichub_update') && name != fileName) {
+          try {
+            await ent.delete(recursive: true);
+          } catch (_) {}
         }
       }
       final remoteTotal = await _remoteTotal(apkUrl);
@@ -175,16 +187,26 @@ class Updater extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 唤起系统安装器（open_filex 自带 FileProvider 与「未知来源」引导）。
+  /// 安装。Android：open_filex 唤起系统安装器（自带 FileProvider 与
+  /// 「未知来源」引导）；Windows：解压 zip 到同级目录并打开资源管理器，
+  /// 用户关掉旧版后把新文件夹里的内容覆盖过去（便携包，不写注册表）。
   Future<void> install() async {
     if (apkPath.isEmpty) return;
-    await OpenFilex.open(apkPath, type: 'application/vnd.android.package-archive');
+    if (_isWindows) {
+      final dest =
+          Directory('${apkPath.substring(0, apkPath.length - 4)}_extracted');
+      await extractFileToDisk(apkPath, dest.path);
+      await Process.run('explorer.exe', [dest.path]);
+      return;
+    }
+    await OpenFilex.open(
+        apkPath, type: 'application/vnd.android.package-archive');
   }
 
   /// 定位最新 Release：主路 = releases/latest 的 302 Location 直接拿 tag
   /// （不走 api.github.com——未认证按 IP 限流 60/h，手机蜂窝共享 NAT 必撞 403，
-  /// 2026-12-31 真机实测）；资产名 CI 侧固定为 MusicHub-版本-arm64.apk，
-  /// 下载 URL 直接拼。302 拿不到才回退 API（可能 403，尽力而为）。
+  /// 2026-12-31 真机实测）；资产名按平台固定（[releaseAssetName]），下载 URL
+  /// 直接拼。302 拿不到才回退 API（可能 403，尽力而为）。
   Future<(String, String)> _locateLatest() async {
     final client = HttpClient();
     try {
@@ -196,9 +218,10 @@ class Updater extends ChangeNotifier {
       final tag = parseTagFromLocation(
           res.headers.value(HttpHeaders.locationHeader) ?? '');
       if (tag.isNotEmpty) {
+        final asset = releaseAssetName(tag, isWindows: _isWindows);
         return (
           tag,
-          'https://github.com/$repo/releases/download/$tag/MusicHub-$tag-arm64.apk'
+          'https://github.com/$repo/releases/download/$tag/$asset'
         );
       }
     } catch (_) {
@@ -208,10 +231,11 @@ class Updater extends ChangeNotifier {
     }
     final json = await _fetchRelease();
     final tag = ((json['tag_name'] as String?) ?? '').trim();
+    final suffix = _isWindows ? '.zip' : '.apk';
     var apkUrl = '';
     for (final a in (json['assets'] as List<dynamic>? ?? const [])) {
       final u = (a as Map)['browser_download_url'] as String?;
-      if (u != null && u.toLowerCase().endsWith('.apk')) {
+      if (u != null && u.toLowerCase().endsWith(suffix)) {
         apkUrl = u;
         break;
       }
