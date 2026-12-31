@@ -1,6 +1,7 @@
 /// 封面 URL 缓存 —— 行里没带 cover 时按源现取一次，进程内缓存。
 ///
-/// 取不到（付费/超时）缓存空串，避免每次重绘都打接口；UI 拿空串画占位底。
+/// 取不到（付费/超时）负缓存 5 分钟，期内不再打接口（UI 画占位底），
+/// 过期后允许重试——网络抖动导致的取不到不该让封面缺席整个会话。
 library;
 
 import 'song.dart';
@@ -13,10 +14,27 @@ class CoverCache {
   final HttpSession _session;
   final Map<String, Future<String>> _cache = {};
 
+  /// 负缓存（取到空串）记录时间，TTL 过后清掉重试。
+  final Map<String, DateTime> _negAt = {};
+  static const _negTtl = Duration(minutes: 5);
+
   Future<String> urlOf(Song song) {
     if (song.cover.isNotEmpty) return Future.value(_https(song.cover));
-    return _cache.putIfAbsent(
-        '${song.src}/${song.id}', () => _fetch(song));
+    final key = '${song.src}/${song.id}';
+    final neg = _negAt[key];
+    if (neg != null) {
+      if (DateTime.now().difference(neg) < _negTtl) {
+        return _cache.putIfAbsent(key, () => Future.value(''));
+      }
+      // 负缓存过期：允许重试（覆盖抖动场景）。
+      _negAt.remove(key);
+      _cache.remove(key);
+    }
+    return _cache.putIfAbsent(key, () async {
+      final u = await _fetch(song);
+      if (u.isEmpty) _negAt[key] = DateTime.now();
+      return u;
+    });
   }
 
   Future<String> _fetch(Song song) async {

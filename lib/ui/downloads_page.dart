@@ -109,11 +109,16 @@ class DownloadsPage extends StatelessWidget {
     return Container(
       margin:
           const EdgeInsets.symmetric(horizontal: HubSpace.s4, vertical: 5),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: HubColors.bgCard,
+      child: InkWell(
+        // 点卡片即可边下边播。
+        onTap: () => services.hub.play(j.song),
         borderRadius: BorderRadius.circular(HubRadius.m),
-      ),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: HubColors.bgCard,
+            borderRadius: BorderRadius.circular(HubRadius.m),
+          ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -163,6 +168,8 @@ class DownloadsPage extends StatelessWidget {
             ),
           ),
         ],
+        ),
+        ),
       ),
     );
   }
