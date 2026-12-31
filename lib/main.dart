@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'core/app_services.dart';
 import 'core/updater.dart';
@@ -9,13 +12,20 @@ import 'ui/update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 后台播放保活：通知栏媒体控制 + 前台服务（Android）。
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.example.musichub.playback',
-    androidNotificationChannelName: 'MusicHub 播放',
-    androidNotificationOngoing: true,
-    androidStopForegroundOnPause: true,
-  );
+  if (Platform.isWindows || Platform.isLinux) {
+    // 桌面端播放内核：just_audio 官方不支持 Windows/Linux，经 media_kit(mpv)
+    // 桥接。必须在 just_audio 首次创建 AudioPlayer 前调用。
+    JustAudioMediaKit.ensureInitialized();
+  } else {
+    // 后台播放保活：通知栏媒体控制 + 前台服务（Android）。桌面端不初始化
+    // （其 audio service 在桌面无意义，且会顶掉 media_kit 平台实现）。
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'com.example.musichub.playback',
+      androidNotificationChannelName: 'MusicHub 播放',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: true,
+    );
+  }
   runApp(const MusicHubApp());
 }
 
