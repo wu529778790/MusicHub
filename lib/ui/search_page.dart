@@ -31,11 +31,14 @@ class SearchPageState extends State<SearchPage> {
   /// 搜索中/探测中的源块在扁平列表里铺的骨架行数。
   static const _skeletonRows = 4;
 
-  /// 热门歌手（首屏横向条默认展示前 [_singersCollapsed] 位，查看全部展开）。
+  /// 热门歌手（共 36 位，首屏横向条默认展示前 [_singersCollapsed] 位；
+  /// 点「查看全部」展开为 6×6 网格正好铺满）。
   static const _allSingers = [
     '周杰伦', '林俊杰', '陈奕迅', '邓紫棋', '毛不易', '张学友', '朴树', '王菲',
     '薛之谦', '李荣浩', '周深', '五月天', '孙燕姿', '蔡依林', '田馥甄', '王力宏',
     '陶喆', '汪苏泷', '张杰', '华晨宇', '许嵩', '郭顶', '告五人', '凤凰传奇',
+    '张信哲', '梁静茹', '张韶涵', '王心凌', '林宥嘉', '张碧晨', '李健', '张靓颖',
+    '赵雷', '陈粒', '老狼', '许巍',
   ];
   static const _singersCollapsed = 10;
   bool _singersExpanded = false;
@@ -219,7 +222,7 @@ class SearchPageState extends State<SearchPage> {
     final feed = s.homeFeed;
     final hot = feed.hotSongs;
     return ListView(
-      padding: const EdgeInsets.only(top: HubSpace.s3, bottom: 120),
+      padding: const EdgeInsets.only(top: HubSpace.s3, bottom: HubSpace.s4),
       children: [
         if (feed.playlists.isNotEmpty) ...[
           _padded(_sectionHead('推荐歌单')),
@@ -233,18 +236,32 @@ class SearchPageState extends State<SearchPage> {
         ],
         _padded(_sectionHead(
           '热门歌手',
-          trailing: _singersExpanded ? '收起' : '查看全部 ›',
-          onTap: () => setState(() => _singersExpanded = !_singersExpanded),
+          trailing: _singersExpanded ? null : '查看全部 ›',
+          onTap: _singersExpanded
+              ? null
+              : () => setState(() => _singersExpanded = true),
         )),
         if (_singersExpanded)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-            child: Wrap(
-              spacing: HubSpace.s3,
-              runSpacing: HubSpace.s3,
-              children: [
-                for (final name in _allSingers) _singerAvatar(name),
-              ],
+            child: LayoutBuilder(
+              builder: (context, c) {
+                // 6 列 × 6 行（36 位）：列宽按可用宽度均分，正好铺满横向，
+                // 不留半行/右侧空隙。
+                const cols = 6;
+                const gap = HubSpace.s2;
+                final itemW =
+                    (c.maxWidth - gap * (cols - 1)) / cols - 0.01;
+                final size = itemW < 52 ? itemW : 52.0;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: HubSpace.s2,
+                  children: [
+                    for (final name in _allSingers)
+                      _singerAvatar(name, width: itemW, size: size),
+                  ],
+                );
+              },
             ),
           )
         else
@@ -372,11 +389,11 @@ class SearchPageState extends State<SearchPage> {
   }
 
   /// 歌手入口：真实头像圆 + 名字（头像取不到时回退首字圆）。
-  Widget _singerAvatar(String name) {
+  Widget _singerAvatar(String name, {double width = 60, double size = 56}) {
     final s = widget.services;
     Widget fallback() => Container(
-          width: 56,
-          height: 56,
+          width: size,
+          height: size,
           decoration: const BoxDecoration(
             color: HubColors.bgCard,
             shape: BoxShape.circle,
@@ -385,45 +402,45 @@ class SearchPageState extends State<SearchPage> {
           child: Text(
             name.characters.first,
             style: TextStyle(
-                fontSize: 20,
+                fontSize: size * 0.36,
                 fontWeight: FontWeight.w600,
                 color: HubColors.txtHeader),
           ),
         );
     return GestureDetector(
       onTap: () => _searchKw(name),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FutureBuilder<String>(
-            future: s.homeFeed.singerAvatar(name),
-            builder: (context, snap) {
-              final url = snap.data ?? '';
-              return ClipOval(
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: CoverImage(
-                    services: s,
-                    url: url,
-                    placeholder: fallback(),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FutureBuilder<String>(
+              future: s.homeFeed.singerAvatar(name),
+              builder: (context, snap) {
+                final url = snap.data ?? '';
+                return ClipOval(
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: CoverImage(
+                      services: s,
+                      url: url,
+                      placeholder: fallback(),
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 5),
-          SizedBox(
-            width: 60,
-            child: Text(
+                );
+              },
+            ),
+            const SizedBox(height: 4),
+            Text(
               name,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: HubFont.cap, color: HubColors.txtDim),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

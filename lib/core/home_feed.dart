@@ -187,27 +187,36 @@ class HomeFeed extends ChangeNotifier {
 
   final Map<String, List<Song>> _playlistCache = {};
 
-  // 歌手头像（首次点名时才查，会话内缓存；空串=本会话不再重试）。
+  // 歌手头像（首次点名时才查，会话内缓存；串行排队避免并发太多被接口限流，
+  // 失败不缓存，下次重建可重试）。
   final Map<String, Future<String>> _avatarCache = {};
+  Future<void> _avatarQueue = Future<void>.value();
 
   /// 歌手头像 URL（网易云歌手搜索 type=100 取 picUrl，200 档）。
   /// 取不到返回空串，UI 回退首字头像。
   Future<String> singerAvatar(String name) {
-    return _avatarCache.putIfAbsent(name, () async {
-      try {
-        final resp = await session.get(
-          '$_base/api/search/get/web?s=${Uri.encodeQueryComponent(name)}'
-          '&type=100&limit=1&offset=0',
-          headers: _headers,
-          timeout: const Duration(seconds: 8),
-        );
-        if (!resp.ok) return '';
-        final url = parseSingerAvatar(jsonDecode(resp.body));
-        return url;
-      } catch (e) {
-        debugPrint('[HomeFeed] 歌手头像加载失败 $name：$e');
+    return _avatarCache.putIfAbsent(name, () {
+      final next = _avatarQueue.then((_) async {
+        try {
+          final resp = await session.get(
+            // /api/search/get/web 很快会回 405「操作频繁」，用老的 /api/search/get 稳。
+            '$_base/api/search/get?s=${Uri.encodeQueryComponent(name)}'
+            '&type=100&limit=1&offset=0',
+            headers: _headers,
+            timeout: const Duration(seconds: 8),
+          );
+          if (resp.ok) {
+            final url = parseSingerAvatar(jsonDecode(resp.body));
+            if (url.isNotEmpty) return url;
+          }
+        } catch (e) {
+          debugPrint('[HomeFeed] 歌手头像加载失败 $name：$e');
+        }
+        _avatarCache.remove(name);
         return '';
-      }
+      });
+      _avatarQueue = next.then((_) {}, onError: (_) {});
+      return next;
     });
   }
 
