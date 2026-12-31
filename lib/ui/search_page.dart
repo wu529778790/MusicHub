@@ -44,8 +44,13 @@ class SearchPageState extends State<SearchPage> {
   /// 搜过之后首页内容被结果替换；再点一次「首页」Tab 回到首页。
   bool _showHome = true;
 
-  /// AppShell 调：再次点首页 Tab 时回首页。
-  void backHome() => setState(() => _showHome = true);
+  /// AppShell 调：回首页（清掉搜索框旧词，避免回到首页后新搜索把旧词拼在一起）。
+  void backHome() {
+    if (_controller.text.isNotEmpty) _controller.clear();
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (!mounted) return;
+    setState(() => _showHome = true);
+  }
 
   @override
   void initState() {
@@ -165,7 +170,10 @@ class SearchPageState extends State<SearchPage> {
                   ),
                 ),
               // 部分源挂了：不静默吞掉，明确说是谁没响应并给重试。
-              if (!atHome && !engine.searching && failedNames.isNotEmpty)
+              if (!atHome &&
+                  !engine.searching &&
+                  !engine.offline &&
+                  failedNames.isNotEmpty)
                 _sourceFailStrip(failedNames, songs.isNotEmpty),
               Expanded(
                 child: atHome

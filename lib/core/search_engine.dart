@@ -259,11 +259,10 @@ class SearchEngine extends ChangeNotifier {
       b.pending = 0;
       if (b.phase == 'searching' || b.phase == 'probing') b.phase = 'done';
     }
-    // 一条都没搜到且没有源报错：大概率是断网（部分源把网络异常吞成空结果）。
-    // 做一次轻量可达性探测，确认离线才标记，避免把"真没这首歌"误报成断网。
+    // 一条都没搜到：可能是断网（有的源抛错、有的源把网络异常吞成空结果），
+    // 也可能只是真没这首歌。做一次轻量可达性探测再定性，避免误报。
     final rawTotal = blocks.fold<int>(0, (sum, b) => sum + b.rawCount);
-    final noError = blocks.every((b) => b.phase != 'error');
-    if (rawTotal == 0 && noError && blocks.isNotEmpty) {
+    if (rawTotal == 0 && blocks.isNotEmpty) {
       offline = await _probeOffline();
       if (run != _runId) return;
     }

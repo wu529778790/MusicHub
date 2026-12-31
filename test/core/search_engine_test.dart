@@ -364,7 +364,7 @@ void main() {
     await eng2.query('x');
     expect(eng2.offline, isFalse);
 
-    // 有源报错（接口炸了）说明网络可达，不标记离线、也不调用探测
+    // 有源报错 + 零结果也要探测：断网时有的源抛错、有的源返回空
     var probed = 0;
     final broken = FakeSource(
         id: 'b', search: (kw, limit) async => throw Exception('接口炸了'));
@@ -376,7 +376,14 @@ void main() {
           return true;
         });
     await eng3.query('x');
-    expect(eng3.offline, isFalse);
-    expect(probed, 0);
+    expect(eng3.offline, isTrue);
+    expect(probed, 1);
+
+    // 探测可达（在线）⇒ 保留源各自的报错/空结论，不误报断网
+    final eng4 = SearchEngine(session: HttpSession(),
+        sources: [broken], offlineProbe: online);
+    await eng4.query('x');
+    expect(eng4.offline, isFalse);
+    expect(eng4.blocks.single.phase, 'error');
   });
 }

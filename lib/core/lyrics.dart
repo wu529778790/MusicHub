@@ -22,3 +22,11 @@ String filterLrcxByMode(String lrcx, String mode) {
   }
   return out.join('\n');
 }
+
+
+/// LRC 里的制作信息行（作词/作曲/编曲/制作人…）不该当歌词高亮滚动。
+final RegExp _creditLine = RegExp(
+  r'^\s*(作词|作曲|编曲|词|曲|制作人|监制|混音|母带|录音|和声|原唱|演唱|出品|发行|OP|SP|ISRC|吉他|贝斯|鼓|键盘)\s*[:：]',
+);
+
+bool isLyricCreditLine(String line) => _creditLine.hasMatch(line);

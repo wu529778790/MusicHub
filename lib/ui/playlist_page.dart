@@ -82,6 +82,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           style: TextStyle(
                               fontSize: HubFont.cap, color: HubColors.txtDim),
                         ),
+                        if (_songs != null && _songs!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            '这里显示可播放的 ${_songs!.length} 首'
+                            '${card.trackCount > _songs!.length ? '，VIP/试听片段已过滤' : ''}',
+                            style: TextStyle(
+                                fontSize: HubFont.cap,
+                                color: HubColors.txtDim),
+                          ),
+                        ],
                       ],
                     ),
                   ),

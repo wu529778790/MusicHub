@@ -146,8 +146,8 @@ class _AppShellState extends State<AppShell> {
     return Expanded(
       child: InkWell(
         onTap: () {
-          // 首页 Tab 再点一次 = 回首页（从搜索结果切回歌单/歌手入口）。
-          if (index == 0 && _tab == 0) _searchKey.currentState?.backHome();
+          // 点「首页」Tab 一律回到首页（离开别的 Tab 回来不再停在旧搜索结果上）。
+          if (index == 0) _searchKey.currentState?.backHome();
           setState(() => _tab = index);
         },
         child: Column(

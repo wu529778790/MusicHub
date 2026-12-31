@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';
+import '../core/lyrics.dart';
 import '../core/play_error.dart';
 import '../core/player.dart';
 import '../core/song.dart';
@@ -828,14 +829,19 @@ class _PlayerPageState extends State<PlayerPage> {
                                 children: [
                                   SizedBox(
                                     width: 18,
-                                    child: Text(
-                                      cur ? '♪' : '${i + 1}',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                          fontSize: HubFont.cap,
-                                          color: cur
-                                              ? HubColors.txt
-                                              : HubColors.txtDim),
+                                    child: Align(
+                                      alignment: Alignment.center,
+                                      child: cur
+                                          ? const Icon(
+                                              Icons.graphic_eq_rounded,
+                                              size: 14,
+                                              color: HubColors.txt)
+                                          : Text(
+                                              '${i + 1}',
+                                              style: TextStyle(
+                                                  fontSize: HubFont.cap,
+                                                  color: HubColors.txtDim),
+                                            ),
                                     ),
                                   ),
                                   const SizedBox(width: HubSpace.s3),
@@ -1021,6 +1027,7 @@ List<LyricLine> parseLrc(String raw) {
     if (tags.isEmpty) continue;
     final text = line.replaceAll(_timeTag, '').trim();
     if (text.isEmpty) continue;
+    if (isLyricCreditLine(text)) continue;
     for (final m in tags) {
       final frac = (m.group(3) ?? '0').padRight(3, '0');
       out.add(LyricLine(
