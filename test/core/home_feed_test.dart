@@ -149,4 +149,29 @@ void main() {
       expect(rows.first.cover, 'http://p1.music.126.net/n.jpg?param=300y300');
     });
   });
+
+  test('parseToplist：解析榜单 id/名字/封面尺寸/更新频率，脏条目剔除', () {
+    final root = {
+      'list': [
+        {
+          'id': 19723756,
+          'name': '飙升榜',
+          'coverImgUrl': 'http://p1.music.126.net/a.jpg',
+          'trackCount': 99,
+          'updateFrequency': '刚刚更新',
+        },
+        {'id': 1, 'name': '', 'coverImgUrl': 'https://x/y.jpg'},
+        'junk',
+        {'id': 3778678, 'name': '热歌榜', 'coverImgUrl': 'https://x/hot.jpg'},
+      ],
+    };
+    final list = parseToplist(root);
+    expect(list.map((e) => e.id), ['19723756', '3778678']);
+    expect(list.first.title, '飙升榜');
+    expect(list.first.note, '刚刚更新');
+    expect(list.first.cover, contains('param=300y300'));
+    expect(list.last.trackCount, 0);
+    expect(parseToplist(root, limit: 1), hasLength(1));
+    expect(parseToplist(null), isEmpty);
+  });
 }

@@ -78,7 +78,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          card.metaText,
+                          [
+                            card.metaText,
+                            if (card.note.isNotEmpty) card.note,
+                          ].where((e) => e.isNotEmpty).join(' · '),
                           style: TextStyle(
                               fontSize: HubFont.cap, color: HubColors.txtDim),
                         ),

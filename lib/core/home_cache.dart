@@ -18,11 +18,13 @@ class HomeCacheData {
   const HomeCacheData({
     this.playlists = const [],
     this.hotSongs = const [],
+    this.charts = const [],
     this.savedAt,
   });
 
   final List<PlaylistCard> playlists;
   final List<Song> hotSongs;
+  final List<PlaylistCard> charts;
 
   /// 写入时间；旧版缓存文件没有该字段时为 null（视为已过期，会刷新一次）。
   final DateTime? savedAt;
@@ -70,12 +72,21 @@ class HomeCacheStore {
           if (s.id.isNotEmpty) hot.add(s);
         }
       }
-      if (playlists.isEmpty && hot.isEmpty) return null;
+      final charts = <PlaylistCard>[];
+      final rawCharts = raw['charts'];
+      if (rawCharts is List) {
+        for (final e in rawCharts) {
+          final c = PlaylistCard.fromJson(e);
+          if (c != null) charts.add(c);
+        }
+      }
+      if (playlists.isEmpty && hot.isEmpty && charts.isEmpty) return null;
       final rawAt = raw['savedAt'];
       final ms = rawAt is num ? rawAt.toInt() : int.tryParse('$rawAt') ?? 0;
       return HomeCacheData(
         playlists: playlists,
         hotSongs: hot,
+        charts: charts,
         savedAt: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
       );
     } catch (e) {
@@ -85,7 +96,7 @@ class HomeCacheStore {
   }
 
   Future<void> save(List<PlaylistCard> playlists, List<Song> hotSongs,
-      {DateTime? savedAt}) async {
+      {List<PlaylistCard> charts = const [], DateTime? savedAt}) async {
     try {
       final f = await _file();
       await atomicWriteString(
@@ -95,6 +106,7 @@ class HomeCacheStore {
           'savedAt': (savedAt ?? DateTime.now()).millisecondsSinceEpoch,
           'playlists': [for (final p in playlists) p.toJson()],
           'hotSongs': [for (final s in hotSongs) s.toJson()],
+          'charts': [for (final c in charts) c.toJson()],
         }),
       );
     } catch (e) {

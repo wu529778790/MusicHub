@@ -32,6 +32,14 @@ void main() {
       const [
         Song(id: 'n1', name: '晴天', artist: '周杰伦', src: 'netease', bytes: 100),
       ],
+      charts: const [
+        PlaylistCard(
+            id: '3778678',
+            title: '热歌榜',
+            cover: 'https://x/hot.jpg',
+            trackCount: 200,
+            note: '每天更新'),
+      ],
     );
     final got = await store.load();
     expect(got, isNotNull);
@@ -42,6 +50,8 @@ void main() {
     expect(got.playlists.single.metaText, '98 首 · 1 亿 播放');
     expect(got.hotSongs.single.name, '晴天');
     expect(got.hotSongs.single.src, 'netease');
+    expect(got.charts.single.title, '热歌榜');
+    expect(got.charts.single.note, '每天更新');
 
     await File('${dir.path}/musichub_home_cache.json').writeAsString('oops');
     expect(await store.load(), isNull);

@@ -39,6 +39,7 @@ class PlaylistCard {
     required this.cover,
     this.trackCount = 0,
     this.playCount = 0,
+    this.note = '',
   });
 
   final String id;
@@ -46,6 +47,9 @@ class PlaylistCard {
   final String cover;
   final int trackCount;
   final int playCount;
+
+  /// 副标题补充（如榜单的"每天更新"）；歌单通常为空。
+  final String note;
 
   String get metaText => [
         if (trackCount > 0) '$trackCount 首',
@@ -59,6 +63,7 @@ class PlaylistCard {
         'cover': cover,
         'trackCount': trackCount,
         'playCount': playCount,
+        if (note.isNotEmpty) 'note': note,
       };
 
   static PlaylistCard? fromJson(dynamic raw) {
@@ -72,6 +77,7 @@ class PlaylistCard {
       cover: asStr(raw['cover']),
       trackCount: asInt(raw['trackCount']),
       playCount: asInt(raw['playCount']),
+      note: asStr(raw['note']),
     );
   }
 }
@@ -109,6 +115,30 @@ List<PlaylistCard> parseRecommendedPlaylists(dynamic root) {
           ? (it['playCount'] as num).toInt()
           : int.tryParse(asStr(it['playCount'])) ?? 0,
     ));
+  }
+  return out;
+}
+
+/// 解析 /api/toplist 官方榜单列表 → 卡片（id 当歌单 id 用，走同一套详情/过滤链路）。
+List<PlaylistCard> parseToplist(dynamic root, {int limit = 12}) {
+  if (root is! Map) return const [];
+  final list = root['list'];
+  if (list is! List) return const [];
+  final out = <PlaylistCard>[];
+  for (final it in list) {
+    if (it is! Map) continue;
+    final id = asStr(it['id']);
+    final name = asStr(it['name']).trim();
+    final cover = asStr(it['coverImgUrl']);
+    if (id.isEmpty || name.isEmpty || cover.isEmpty) continue;
+    out.add(PlaylistCard(
+      id: id,
+      title: name,
+      cover: coverWithSize(cover, 300),
+      trackCount: asInt(it['trackCount']),
+      note: asStr(it['updateFrequency']),
+    ));
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -210,8 +240,15 @@ class HomeFeed extends ChangeNotifier {
 
   List<PlaylistCard> playlists = const [];
   List<Song> hotSongs = const [];
+
+  /// 官方排行榜（飙升/新歌/原创/热歌…），首页展示前 4，榜单页看全部。
+  List<PlaylistCard> charts = const [];
   bool loading = false;
   bool loaded = false;
+
+  // 「查看全部」页的会话缓存（30 条歌单 / 30 首新歌），避免来回进出重复请求。
+  List<PlaylistCard>? _morePlaylists;
+  List<Song>? _moreHotSongs;
 
   /// 整页加载失败（首页两块都没拿到且请求失败）时给用户看的提示；正常为空。
   String error = '';
@@ -283,7 +320,11 @@ class HomeFeed extends ChangeNotifier {
       if (cached != null) {
         if (cached.playlists.isNotEmpty) playlists = cached.playlists;
         if (cached.hotSongs.isNotEmpty) hotSongs = cached.hotSongs;
-        if (!force && cached.isFresh()) useFreshCache = true;
+        if (cached.charts.isNotEmpty) charts = cached.charts;
+        // 老缓存没有榜单数据（升级前）→ 当作不新鲜，刷新一次补齐。
+        if (!force && cached.isFresh() && cached.charts.isNotEmpty) {
+          useFreshCache = true;
+        }
       }
     }
     notifyListeners();
@@ -293,7 +334,8 @@ class HomeFeed extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final results = await Future.wait([_loadPlaylists(), _loadHotSongs()]);
+    final results =
+        await Future.wait([_loadPlaylists(), _loadHotSongs(), _loadCharts()]);
     loading = false;
     loaded = true;
     // 两块都失败且手上一份数据都没有 → 首页失败态（带重试）；有任一块成功
@@ -302,7 +344,7 @@ class HomeFeed extends ChangeNotifier {
       error = '网络不太顺，首页推荐没加载出来';
     } else if (results.any((ok) => ok) && cache != null) {
       // 有新数据才覆盖缓存；单块成功也存，保留旧块数据。
-      unawaited(cache!.save(playlists, hotSongs));
+      unawaited(cache!.save(playlists, hotSongs, charts: charts));
     }
     notifyListeners();
   }
@@ -333,31 +375,91 @@ class HomeFeed extends ChangeNotifier {
       if (!resp.ok) return false;
       final base = parseNewsongSongs(jsonDecode(resp.body));
       if (base.isEmpty) return false;
-      final sizes = await batchSizes(session, [for (final s in base) s.id]);
-      final rows = <Song>[];
-      for (final s in base) {
-        final sz = sizes[s.id] ?? 0;
-        if (sz <= 0) continue;
-        rows.add(Song(
-          id: s.id,
-          name: s.name,
-          artist: s.artist,
-          album: s.album,
-          duration: s.duration,
-          src: s.src,
-          cover: s.cover,
-          ext: 'mp3',
-          bytes: sz,
-          sizeText: fmtSize(sz),
-        ));
-      }
-      final kept = keepDownloadable(rows);
+      final kept = await _playableNewsongs(base);
       if (kept.isEmpty) return false;
       hotSongs = List.unmodifiable(kept);
       return true;
     } catch (e) {
       debugPrint('[HomeFeed] 热门新歌加载失败：$e');
       return false;
+    }
+  }
+
+  /// 热门新歌批量补体积 + 过滤不可播/试听片段。
+  Future<List<Song>> _playableNewsongs(List<Song> base) async {
+    final sizes = await batchSizes(session, [for (final s in base) s.id]);
+    final rows = <Song>[];
+    for (final s in base) {
+      final sz = sizes[s.id] ?? 0;
+      if (sz <= 0) continue;
+      rows.add(Song(
+        id: s.id,
+        name: s.name,
+        artist: s.artist,
+        album: s.album,
+        duration: s.duration,
+        src: s.src,
+        cover: s.cover,
+        ext: 'mp3',
+        bytes: sz,
+        sizeText: fmtSize(sz),
+      ));
+    }
+    return keepDownloadable(rows);
+  }
+
+  Future<bool> _loadCharts() async {
+    try {
+      final resp = await session.get('$_base/api/toplist',
+          headers: _headers, timeout: const Duration(seconds: 10));
+      if (!resp.ok) return false;
+      final list = parseToplist(jsonDecode(resp.body), limit: 12);
+      if (list.isEmpty) return false;
+      charts = List.unmodifiable(list);
+      return true;
+    } catch (e) {
+      debugPrint('[HomeFeed] 排行榜加载失败：$e');
+      return false;
+    }
+  }
+
+  // ---- 「查看全部」页数据（会话缓存；失败返回 null 让页面给重试）----
+
+  Future<List<PlaylistCard>?> morePlaylists(
+      {int limit = 30, bool refresh = false}) async {
+    if (!refresh && _morePlaylists != null) return _morePlaylists;
+    try {
+      final resp = await session.get(
+          '$_base/api/personalized/playlist?limit=$limit',
+          headers: _headers,
+          timeout: const Duration(seconds: 10));
+      if (!resp.ok) return null;
+      final list = parseRecommendedPlaylists(jsonDecode(resp.body));
+      if (list.isEmpty) return null;
+      _morePlaylists = List.unmodifiable(list);
+      return _morePlaylists;
+    } catch (e) {
+      debugPrint('[HomeFeed] 全部歌单加载失败：$e');
+      return null;
+    }
+  }
+
+  Future<List<Song>?> moreHotSongs({int limit = 30, bool refresh = false}) async {
+    if (!refresh && _moreHotSongs != null) return _moreHotSongs;
+    try {
+      final resp = await session.get(
+          '$_base/api/personalized/newsong?limit=$limit',
+          headers: _headers,
+          timeout: const Duration(seconds: 10));
+      if (!resp.ok) return null;
+      final base = parseNewsongSongs(jsonDecode(resp.body));
+      if (base.isEmpty) return const [];
+      final kept = await _playableNewsongs(base);
+      _moreHotSongs = List.unmodifiable(kept);
+      return _moreHotSongs;
+    } catch (e) {
+      debugPrint('[HomeFeed] 全部新歌加载失败：$e');
+      return null;
     }
   }
 
