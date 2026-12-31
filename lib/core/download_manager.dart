@@ -68,6 +68,25 @@ class DownloadManager extends ChangeNotifier {
       ..total = song.hasSize ? song.bytes : null;
     notifyListeners();
     try {
+      // 已下载去重：同 song+src 的落盘文件已存在且字节数与标称一致 → 直接复用。
+      // 重启后 job 表清空不再整首重下；已下载的歌点播放也秒开。只信「大小完全
+      // 一致」的文件，中断的半成品（大小不符）照常重下。
+      if (song.hasSize && song.ext.isNotEmpty) {
+        final dir = outDir ?? await _ensureOutDir();
+        final path =
+            '$dir${Platform.pathSeparator}${songBaseName(song)}.${song.ext}';
+        final f = File(path);
+        if (await f.exists() && await f.length() == song.bytes) {
+          job
+            ..state = JobState.done
+            ..filePath = path
+            ..received = song.bytes
+            ..total = song.bytes
+            ..error = '';
+          notifyListeners();
+          return;
+        }
+      }
       // 行内 URL 是搜索/探测时抓的，各源直链都有时效；挂久了会过期。
       // 第一段用行内 URL，失败（非取消）自动换新鲜直链重试一次，免去手动重搜。
       var url = song.url;
