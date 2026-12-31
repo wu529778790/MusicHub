@@ -1,0 +1,64 @@
+name: 构建 APK
+
+# 每次推送 main（涉及 app 代码/构建配置）自动构建一个 release APK；
+# 也可在 Actions 页手动触发（workflow_dispatch）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'android/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+# GITHUB_TOKEN 需要写 actions 权限才能删除旧构件。
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 与本机开发环境同版本，避免 CI/本地行为漂移。
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      - name: 测试
+        run: flutter test
+
+      - name: 构建 release APK
+        run: flutter build apk --release
+
+      # 构建产物下载入口：Actions 页对应 run 的 Artifacts 区。
+      - name: 上传 APK 构件
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicHub-apk-${{ github.sha }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+      # 只保留最新 3 个 APK 构件（按创建时间倒序，其余删除），控制存储占用。
+      - name: 清理旧构件（只留最新 3 个）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PREFIX: MusicHub-apk
+          KEEP: '3'
+        run: |
+          old_ids=$(gh api "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))] | sort_by(.created_at) | reverse | .[$KEEP:][] | .id")
+          if [ -z "$old_ids" ]; then
+            echo "没有需要清理的旧构件"
+            exit 0
+          fi
+          for id in $old_ids; do
+            echo "删除旧构件 $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || echo "删除 $id 失败（可能已被并发构建删掉）"
+          done
