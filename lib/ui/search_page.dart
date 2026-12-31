@@ -24,7 +24,9 @@ class SearchPage extends StatefulWidget {
 
 class SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
-  int _filter = -1; // -1 = 全部，其余 = widget.services.engine.sources 下标
+
+  /// 搜索中/探测中的源块在扁平列表里铺的骨架行数。
+  static const _skeletonRows = 4;
 
   /// 搜过之后首页内容被结果替换；再点一次「首页」Tab 回到首页。
   bool _showHome = true;
@@ -67,14 +69,27 @@ class SearchPageState extends State<SearchPage> {
       listenable: Listenable.merge([engine, s.downloads, s.hub, s.recent]),
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
-        final blocks = atHome
-            ? const <SourceBlock>[]
-            : [
-                for (final b in engine.blocks)
-                  if (_filter < 0 ||
-                      b.source.id == engine.sources[_filter].id) b
-              ];
-        final songs = [for (final b in blocks) ...b.rows];
+        // 扁平化结果：不按源分组（用户只关心能不能听），同名词去重——
+        // 不同源搜到同一首歌只留一条，先到的源优先。仍在搜索/探测的源块
+        // 铺骨架占位；探测完被滤成 0 行的块不出任何行。
+        final songs = <Song>[];
+        final loadingBlocks = <SourceBlock>[];
+        final seen = <String>{};
+        for (final b in atHome ? const <SourceBlock>[] : engine.blocks) {
+          if (b.rows.isEmpty) {
+            if (b.phase == 'searching' || b.phase == 'probing') {
+              loadingBlocks.add(b);
+            }
+            continue;
+          }
+          for (final r in b.rows) {
+            final k = '${r.name}|${r.artist}';
+            if (seen.contains(k)) continue;
+            seen.add(k);
+            songs.add(r);
+          }
+        }
+        final itemCount = songs.length + loadingBlocks.length * _skeletonRows;
 
         return PopScope(
           // 结果页按系统返回键回首页，而不是直接退出 app。
@@ -85,14 +100,23 @@ class SearchPageState extends State<SearchPage> {
           child: Column(
             children: [
               _searchBar(),
-              if (!atHome) _chips(),
               Expanded(
                 child: atHome
                     ? _home()
                     : ListView.builder(
-                        itemCount: _itemCount(blocks),
-                        itemBuilder: (context, i) =>
-                            _item(context, blocks, songs, i),
+                        itemCount: itemCount,
+                        itemBuilder: (context, i) {
+                          if (i >= songs.length) return const SkeletonRow();
+                          final row = songs[i];
+                          return SongTile(
+                            services: s,
+                            song: row,
+                            job: s.downloads.jobOf(row),
+                            isCurrent: _isCurrent(s, row),
+                            onPlay: () => _play(songs, row),
+                            onDownload: () => _download(s, row),
+                          );
+                        },
                       ),
               ),
             ],
@@ -126,48 +150,6 @@ class SearchPageState extends State<SearchPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _chips() {
-    final engine = widget.services.engine;
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding:
-            const EdgeInsets.symmetric(horizontal: HubSpace.s4, vertical: 6),
-        children: [
-          _chip('全部', -1),
-          for (var i = 0; i < engine.sources.length; i++)
-            _chip(engine.sources[i].name, i),
-        ],
-      ),
-    );
-  }
-
-  Widget _chip(String label, int index) {
-    final on = _filter == index;
-    return Padding(
-      padding: const EdgeInsets.only(right: HubSpace.s2),
-      child: GestureDetector(
-        onTap: () => setState(() => _filter = index),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(
-            color: on ? HubColors.txt : HubColors.bgAlt,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: HubFont.body,
-              fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-              color: on ? HubColors.onAccent : HubColors.txtDim,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -353,92 +335,12 @@ class SearchPageState extends State<SearchPage> {
     _search();
   }
 
-  int _itemCount(List<SourceBlock> blocks) {
-    var n = 0;
-    for (final b in blocks) {
-      n += 1 + _blockRowCount(b);
-    }
-    return n;
-  }
-
-  /// 一个源块在结果列表里的行数：没数据（搜索中/探测中）铺骨架；
-  /// 探测完 0 行（付费/试听被滤光）与出错块不再铺骨架——那是不可点的假行，
-  /// 只留组头的提示文字。
-  int _blockRowCount(SourceBlock b) =>
-      b.rows.isNotEmpty
-          ? b.rows.length
-          : (b.phase == 'searching' || b.phase == 'probing' ? 4 : 0);
-
-  Widget _item(
-      BuildContext context, List<SourceBlock> blocks, List<Song> songs, int i) {
-    var skip = 0;
-    for (final b in blocks) {
-      if (i < skip + 1) return _groupHead(b);
-      skip += 1;
-      final n = _blockRowCount(b);
-      if (i < skip + n) {
-        if (b.rows.isEmpty) return const SkeletonRow();
-        final row = b.rows[i - skip];
-        final s = widget.services;
-        return SongTile(
-          services: s,
-          song: row,
-          job: s.downloads.jobOf(row),
-          isCurrent: _isCurrent(s, row),
-          onPlay: () => _play(songs, row, b),
-          onDownload: () => _download(s, row),
-        );
-      }
-      skip += n;
-    }
-    return const SizedBox.shrink();
-  }
-
-  Widget _groupHead(SourceBlock b) {
-    final (String label, Color color) = switch (b.phase) {
-      'searching' => ('搜索中…', HubColors.txtDim),
-      'probing' => ('探测中 ${b.probed} · 逐行校验直链与付费', HubColors.txtDim),
-      'error' => (b.error.isEmpty ? '出错了' : b.error, HubColors.danger),
-      _ => (b.rows.isEmpty
-          ? '0 首 · 付费/试听片段已过滤'
-          : '${b.rows.length} 首', HubColors.txtDim),
-    };
-    return Padding(
-      padding:
-          const EdgeInsets.fromLTRB(HubSpace.s4, 14, HubSpace.s4, 4),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: const BoxDecoration(
-                color: HubColors.txtDim, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: HubSpace.s2),
-          Text(b.source.name,
-              style: TextStyle(
-                  fontSize: HubFont.title,
-                  fontWeight: FontWeight.w700,
-                  color: HubColors.txt)),
-          const SizedBox(width: HubSpace.s2),
-          Expanded(
-            child: Text(label,
-                style:
-                    TextStyle(fontSize: HubFont.cap, color: color),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
-          ),
-        ],
-      ),
-    );
-  }
-
   bool _isCurrent(AppServices s, Song row) =>
       s.hub.current != null &&
       s.hub.current!.src == row.src &&
       s.hub.current!.id == row.id;
 
-  void _play(List<Song> songs, Song row, SourceBlock b) {
+  void _play(List<Song> songs, Song row) {
     final s = widget.services;
     // 歌曲行可能在行还在探测时被点（songs 未含它）——至少保证单曲可播。
     final idx = songs.indexWhere(
