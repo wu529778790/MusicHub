@@ -88,6 +88,35 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 ],
               ),
             ),
+            if (_songs != null && _songs!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    HubSpace.s4, 0, HubSpace.s4, HubSpace.s3),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final songs = _songs!;
+                          widget.services.hub.playInQueue(songs, 0);
+                          showPlayer(context, widget.services);
+                        },
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text('播放全部'),
+                      ),
+                    ),
+                    const SizedBox(width: HubSpace.s2),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        widget.services.hub.playShuffled(_songs!);
+                        showPlayer(context, widget.services);
+                      },
+                      icon: const Icon(Icons.shuffle_rounded, size: 16),
+                      label: const Text('随机'),
+                    ),
+                  ],
+                ),
+              ),
             const Divider(height: 1, color: HubColors.sep),
             Expanded(child: _body()),
           ],

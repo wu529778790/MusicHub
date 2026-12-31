@@ -51,6 +51,36 @@ class DownloadsPage extends StatelessWidget {
                     TextStyle(fontSize: HubFont.cap, color: HubColors.txtDim),
               ),
             ),
+            if (done.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    HubSpace.s4, 0, HubSpace.s4, HubSpace.s3),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final songs = [for (final j in done) j.song];
+                          s.hub.playInQueue(songs, 0);
+                          showPlayer(context, s);
+                        },
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text('播放全部已下载'),
+                      ),
+                    ),
+                    const SizedBox(width: HubSpace.s2),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final songs = [for (final j in done) j.song];
+                        s.hub.playShuffled(songs);
+                        showPlayer(context, s);
+                      },
+                      icon: const Icon(Icons.shuffle_rounded, size: 16),
+                      label: const Text('随机'),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: jobs.isEmpty
                   ? Center(

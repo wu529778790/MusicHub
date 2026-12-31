@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
@@ -278,6 +279,13 @@ class HubPlayer extends ChangeNotifier {
     queue = List<Song>.unmodifiable(songs);
     queueIndex = (index >= 0 && index < songs.length) ? index : -1;
     await play(songs[index]);
+  }
+
+  /// 随机播放整批：打乱成新队列从第一首开始（队列弹层里仍可看/切）。
+  Future<void> playShuffled(List<Song> songs, {Random? random}) async {
+    if (songs.isEmpty) return;
+    final list = [...songs]..shuffle(random ?? Random());
+    await playInQueue(list, 0);
   }
 
   /// 点队列弹层里的某一行切歌。
