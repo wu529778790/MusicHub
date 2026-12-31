@@ -199,6 +199,8 @@ class _CoverThumb extends StatelessWidget {
             return Image.network(
               url,
               fit: BoxFit.cover,
+              loadingBuilder: (_, child, progress) =>
+                  progress == null ? child : _placeholder,
               errorBuilder: (_, _, _) => _placeholder,
             );
           },

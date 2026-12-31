@@ -140,25 +140,22 @@ class _MiniCover extends StatelessWidget {
           future: services.covers.urlOf(song),
           builder: (context, snap) {
             final url = snap.data ?? '';
-            if (url.isEmpty) {
-              return Container(
-                color: HubColors.bgAlt,
-                alignment: Alignment.center,
-                child: const Icon(Icons.music_note_rounded,
-                    size: 20, color: HubColors.txtDim),
-              );
-            }
+            if (url.isEmpty) return _placeholder;
             return Image.network(url,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                      color: HubColors.bgAlt,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.music_note_rounded,
-                          size: 20, color: HubColors.txtDim),
-                    ));
+                loadingBuilder: (_, child, progress) =>
+                    progress == null ? child : _placeholder,
+                errorBuilder: (_, _, _) => _placeholder);
           },
         ),
       ),
     );
   }
+
+  Widget get _placeholder => Container(
+        color: HubColors.bgAlt,
+        alignment: Alignment.center,
+        child: const Icon(Icons.music_note_rounded,
+            size: 20, color: HubColors.txtDim),
+      );
 }
