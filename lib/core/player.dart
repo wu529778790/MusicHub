@@ -33,6 +33,17 @@ class HubPlayer extends ChangeNotifier {
     _player.playingStream.listen((p) {
       notifyListeners();
     });
+    // 一首播完：队列里还有就自动接下一首；没有就停在结尾、播放键归位。
+    _player.processingStateStream.listen((st) {
+      if (st == ProcessingState.completed) {
+        if (hasNext) {
+          unawaited(next());
+          return;
+        }
+        unawaited(_player.pause());
+      }
+      notifyListeners();
+    });
   }
 
   final DownloadManager downloads;
@@ -49,6 +60,18 @@ class HubPlayer extends ChangeNotifier {
   bool get hasPrev => queueIndex > 0;
 
   bool get playing => _player.playing;
+
+  /// 取直链/等前缀/加载音频中（UI 用它把播放键换成转圈，避免像卡死）。
+  bool get buffering =>
+      _preparing ||
+      (current != null &&
+          error.isEmpty &&
+          (_player.processingState == ProcessingState.loading ||
+              _player.processingState == ProcessingState.buffering));
+
+  /// play() 从点下到 setAudioSource 完成之间的准备期（含等下载前缀）。
+  bool _preparing = false;
+
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<bool> get playingStream => _player.playingStream;
   Duration? get duration => _player.duration;
@@ -94,12 +117,12 @@ class HubPlayer extends ChangeNotifier {
     // 失败态再点同一首 = 重试，而不是当播放/暂停切换。
     final retrying = sameSong && error.isNotEmpty;
     if (sameSong && !retrying) {
-      _player.playing ? await _player.pause() : await _player.play();
-      notifyListeners();
+      await toggle();
       return;
     }
     current = song;
     error = '';
+    _preparing = true;
     notifyListeners();
 
     // 播放即下载（幂等：下载中/已完成则 start 内部直接跳过或复用）
@@ -110,14 +133,17 @@ class HubPlayer extends ChangeNotifier {
       unawaited(downloads.start(song));
     }
 
-    // 等前缀就位（半成品文件出现且有 ≥512KB，或整文件下载完）
+    // 等前缀就位（半成品文件出现且有 ≥512KB，或整文件下载完）。
+    // 期间用户点了别的歌（current 已换人）本轮直接作废，防止旧歌后到覆盖新歌。
     final deadline = DateTime.now().add(const Duration(seconds: 20));
     String? path;
     while (DateTime.now().isBefore(deadline)) {
+      if (!identical(current, song)) return;
       final j = downloads.jobOf(song);
       if (j?.state == JobState.error) {
         // 保留 current：迷你播放条不闪退，UI 显示失败原因，再点播放=重试。
         error = j!.error.isEmpty ? '拿不到直链' : j.error;
+        _preparing = false;
         notifyListeners();
         return;
       }
@@ -134,8 +160,10 @@ class HubPlayer extends ChangeNotifier {
       }
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
+    if (!identical(current, song)) return;
     if (path == null) {
       error = '缓冲超时（20s 内前缀没就位）';
+      _preparing = false;
       notifyListeners();
       return;
     }
@@ -155,10 +183,12 @@ class HubPlayer extends ChangeNotifier {
           ),
         ),
       );
+      if (!identical(current, song)) return;
       await _player.play();
     } catch (e) {
-      error = '播放失败：$e';
+      error = '播放失败：${_cleanErr(e)}';
     }
+    _preparing = false;
     notifyListeners();
   }
 
@@ -168,12 +198,26 @@ class HubPlayer extends ChangeNotifier {
       await play(current!);
       return;
     }
+    // 播完停在结尾后点播放 = 从头再放（completed 状态下裸 play() 是空操作）。
+    if (_player.processingState == ProcessingState.completed) {
+      await _player.seek(Duration.zero);
+      await _player.play();
+      notifyListeners();
+      return;
+    }
     _player.playing ? await _player.pause() : await _player.play();
     notifyListeners();
   }
 
   /// 播放页进度条拖动 seek。
   Future<void> seekTo(Duration position) => _player.seek(position);
+
+  /// 错误文案清洗：去掉 Exception: 前缀，给用户看人话。
+  static String _cleanErr(Object e) {
+    var s = e.toString();
+    if (s.startsWith('Exception: ')) s = s.substring('Exception: '.length);
+    return s.isEmpty ? '未知错误' : s;
+  }
 
   @override
   void dispose() {
