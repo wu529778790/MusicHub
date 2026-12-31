@@ -47,7 +47,10 @@ class MiniPlayer extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${song.name} - ${song.artist}',
+                        Text([
+                          song.name,
+                          if (song.artist.isNotEmpty) song.artist,
+                        ].where((e) => e.isNotEmpty).join(' - '),
                             style: TextStyle(
                                 fontSize: HubFont.body + 0.5,
                                 color: HubColors.txt),
@@ -56,11 +59,13 @@ class MiniPlayer extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           hub.error.isEmpty
-                              ? [
-                                  if (song.ext.isNotEmpty)
-                                    song.ext.toUpperCase(),
-                                  '边下边播',
-                                ].join(' · ')
+                              ? hub.buffering
+                                  ? '缓冲中…'
+                                  : [
+                                      if (song.ext.isNotEmpty)
+                                        song.ext.toUpperCase(),
+                                      '边下边播',
+                                    ].join(' · ')
                               : '播放失败：${hub.error}',
                           style: TextStyle(
                               fontSize: HubFont.cap,
@@ -78,13 +83,24 @@ class MiniPlayer extends StatelessWidget {
                     builder: (context, _) => IconButton(
                       onPressed: hub.toggle,
                       visualDensity: VisualDensity.compact,
-                      tooltip: hub.playing ? '暂停' : '播放',
-                      icon: Icon(
-                        hub.playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: HubColors.txt,
-                      ),
+                      tooltip: hub.buffering
+                          ? '缓冲中'
+                          : hub.playing
+                              ? '暂停'
+                              : '播放',
+                      icon: hub.buffering
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: HubColors.txt),
+                            )
+                          : Icon(
+                              hub.playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: HubColors.txt,
+                            ),
                     ),
                   ),
                   IconButton(
