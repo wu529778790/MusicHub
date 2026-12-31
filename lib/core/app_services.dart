@@ -10,6 +10,7 @@ import 'favorites.dart';
 import 'player.dart';
 import 'download_manager.dart';
 import 'history_store.dart';
+import 'home_cache.dart';
 import 'home_feed.dart';
 import 'search_engine.dart';
 import 'sources/http_session.dart';
@@ -22,7 +23,8 @@ class AppServices {
   late final DownloadManager downloads =
       DownloadManager(session: session, settings: settings);
   late final HubPlayer hub = HubPlayer(downloads: downloads, recent: recentPlayed);
-  late final HomeFeed homeFeed = HomeFeed(session: session);
+  late final HomeFeed homeFeed =
+      HomeFeed(session: session, cache: HomeCacheStore());
   final FavoritesStore favorites = FavoritesStore();
   final SearchHistoryStore searchHistory = SearchHistoryStore();
   final RecentPlayedStore recentPlayed = RecentPlayedStore();

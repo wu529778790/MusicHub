@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'heuristics.dart';
+import 'home_cache.dart';
 import 'song.dart';
 import 'sources/http_session.dart';
 import 'sources/netease_source.dart';
@@ -51,6 +52,28 @@ class PlaylistCard {
         if (formatPlayCount(playCount).isNotEmpty)
           '${formatPlayCount(playCount)} 播放',
       ].join(' · ');
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'cover': cover,
+        'trackCount': trackCount,
+        'playCount': playCount,
+      };
+
+  static PlaylistCard? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final id = asStr(raw['id']);
+    final title = asStr(raw['title']).trim();
+    if (id.isEmpty || title.isEmpty) return null;
+    return PlaylistCard(
+      id: id,
+      title: title,
+      cover: asStr(raw['cover']),
+      trackCount: asInt(raw['trackCount']),
+      playCount: asInt(raw['playCount']),
+    );
+  }
 }
 
 /// 播放量中文缩写：101871016 → "1 亿"，41427972 → "4143 万"。
@@ -177,9 +200,13 @@ List<Song> parseNewsongSongs(dynamic root) {
 }
 
 class HomeFeed extends ChangeNotifier {
-  HomeFeed({required this.session});
+  HomeFeed({required this.session, this.cache});
 
   final HttpSession session;
+
+  /// 上次成功数据的本地缓存（可空：测试/离线场景）。
+  final HomeCacheStore? cache;
+  bool _cacheRead = false;
 
   List<PlaylistCard> playlists = const [];
   List<Song> hotSongs = const [];
@@ -247,6 +274,15 @@ class HomeFeed extends ChangeNotifier {
     if (loaded && !force) return;
     loading = true;
     error = '';
+    // 冷启动先把上次成功的数据画出来（stale-while-revalidate），再后台刷新。
+    if (!_cacheRead && playlists.isEmpty && hotSongs.isEmpty && cache != null) {
+      _cacheRead = true;
+      final cached = await cache!.load();
+      if (cached != null) {
+        if (cached.playlists.isNotEmpty) playlists = cached.playlists;
+        if (cached.hotSongs.isNotEmpty) hotSongs = cached.hotSongs;
+      }
+    }
     notifyListeners();
     final results = await Future.wait([_loadPlaylists(), _loadHotSongs()]);
     loading = false;
@@ -255,6 +291,9 @@ class HomeFeed extends ChangeNotifier {
     // 或已有旧数据就正常显示，不让单块抖动把整页变成错误页。
     if (!results.any((ok) => ok) && playlists.isEmpty && hotSongs.isEmpty) {
       error = '网络不太顺，首页推荐没加载出来';
+    } else if (results.any((ok) => ok) && cache != null) {
+      // 有新数据才覆盖缓存；单块成功也存，保留旧块数据。
+      unawaited(cache!.save(playlists, hotSongs));
     }
     notifyListeners();
   }
