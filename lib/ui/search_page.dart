@@ -358,8 +358,8 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 首页：推荐歌单 + 热门新歌 + 热门歌手。
-  /// 三个板块都做成紧凑的横向条，保证第一屏能同时看到。
+  /// 首页：推荐歌单（横滑大卡）+ 热门新歌（纵向列表）+ 热门歌手（横滑圆头像）。
+  /// 三块按可用高度分配，第一屏刚好铺满；歌单卡宽按屏宽算，一屏露 3 张 + 第 4 张一角。
   Widget _home() {
     final s = widget.services;
     final feed = s.homeFeed;
@@ -371,66 +371,100 @@ class SearchPageState extends State<SearchPage> {
       color: HubColors.txt,
       backgroundColor: HubColors.bgAlt,
       onRefresh: () => feed.load(force: true),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(top: HubSpace.s3, bottom: HubSpace.s4),
-        children: [
-          if (showSkeleton)
-            const _HomeSkeleton()
-          else ...[
-            if (feed.error.isNotEmpty)
-              _homeError(feed.error)
-            else if (!hasSections)
-              _padded(Padding(
-                padding: const EdgeInsets.only(bottom: HubSpace.s4),
-                child: Text('推荐内容暂时没拉到，下拉刷新试试',
-                    style: TextStyle(
-                        fontSize: HubFont.cap, color: HubColors.txtDim)),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          const padTop = HubSpace.s3;
+          const padBottom = HubSpace.s4;
+          const headH = 29.0; // 板块标题（15sp 文本 + 8 底部间距）
+          const gap = HubSpace.s4;
+          const singerH = 84.0;
+          const cardTextH = 70.0; // 歌单卡文字区（标题两行 + 曲目/播放量）
+          const hotTileMin = 52.0;
+          final w = c.maxWidth;
+          final h = c.maxHeight;
+          // 歌单卡：宽度按屏宽算（落 3 张多一点，提示可横滑），正方形封面
+          final cover = ((w - HubSpace.s4 * 2 - HubSpace.s2 * 2) / 3.15)
+              .clamp(96.0, 150.0)
+              .floorToDouble();
+          final playlistBody = cover + cardTextH;
+          // 可用高度扣掉固定项后分给「歌单 + 新歌」
+          final usable =
+              h - padTop - padBottom - headH * 3 - gap * 2 - singerH;
+          final hotAvail = usable - playlistBody;
+          final rawCount = (hotAvail / 58).floor();
+          final int hotCount = hot.isEmpty
+              ? 0
+              : rawCount.clamp(1, 6).clamp(0, hot.length).toInt();
+          final double hotRowH = hotCount == 0
+              ? 0
+              : (hotAvail / hotCount)
+                  .clamp(hotTileMin, 84.0)
+                  .toDouble();
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(top: padTop, bottom: padBottom),
+            children: [
+              if (showSkeleton)
+                _HomeSkeleton(
+                  playlistCover: cover,
+                  hotRows: 4,
+                  hotRowH: 58,
+                )
+              else ...[
+                if (feed.error.isNotEmpty)
+                  _homeError(feed.error)
+                else if (!hasSections)
+                  _padded(Padding(
+                    padding: const EdgeInsets.only(bottom: HubSpace.s4),
+                    child: Text('推荐内容暂时没拉到，下拉刷新试试',
+                        style: TextStyle(
+                            fontSize: HubFont.cap, color: HubColors.txtDim)),
+                  )),
+                if (feed.playlists.isNotEmpty) ...[
+                  _padded(_sectionHead('推荐歌单')),
+                  _playlistRow(feed.playlists, cover),
+                  const SizedBox(height: gap),
+                ],
+                if (hot.isNotEmpty) ...[
+                  _padded(_sectionHead('热门新歌')),
+                  _hotList(hot, hotCount, hotRowH),
+                  const SizedBox(height: gap),
+                ],
+              ],
+              _padded(_sectionHead(
+                '热门歌手',
+                trailing: _singersExpanded ? '收起' : '查看全部 ›',
+                onTap: () =>
+                    setState(() => _singersExpanded = !_singersExpanded),
               )),
-            if (feed.playlists.isNotEmpty) ...[
-              _padded(_sectionHead('推荐歌单')),
-              _playlistRow(feed.playlists),
-              const SizedBox(height: HubSpace.s4),
+              if (_singersExpanded)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+                  child: LayoutBuilder(
+                    builder: (context, c) {
+                      // 6 列 × 6 行（36 位）：列宽按可用宽度均分，正好铺满横向，
+                      // 不留半行/右侧空隙。
+                      const cols = 6;
+                      const gap = HubSpace.s2;
+                      final itemW =
+                          (c.maxWidth - gap * (cols - 1)) / cols - 0.01;
+                      final size = itemW < 52 ? itemW : 52.0;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: HubSpace.s2,
+                        children: [
+                          for (final name in _allSingers)
+                            _singerAvatar(name, width: itemW, size: size),
+                        ],
+                      );
+                    },
+                  ),
+                )
+              else
+                _singerRow(_allSingers.take(_singersCollapsed).toList()),
             ],
-            if (hot.isNotEmpty) ...[
-              _padded(_sectionHead('热门新歌')),
-              _hotRow(hot),
-              const SizedBox(height: HubSpace.s4),
-            ],
-          ],
-          _padded(_sectionHead(
-            '热门歌手',
-            trailing: _singersExpanded ? null : '查看全部 ›',
-            onTap: _singersExpanded
-                ? null
-                : () => setState(() => _singersExpanded = true),
-          )),
-          if (_singersExpanded)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-              child: LayoutBuilder(
-                builder: (context, c) {
-                  // 6 列 × 6 行（36 位）：列宽按可用宽度均分，正好铺满横向，
-                  // 不留半行/右侧空隙。
-                  const cols = 6;
-                  const gap = HubSpace.s2;
-                  final itemW =
-                      (c.maxWidth - gap * (cols - 1)) / cols - 0.01;
-                  final size = itemW < 52 ? itemW : 52.0;
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: HubSpace.s2,
-                    children: [
-                      for (final name in _allSingers)
-                        _singerAvatar(name, width: itemW, size: size),
-                    ],
-                  );
-                },
-              ),
-            )
-          else
-            _singerRow(_allSingers.take(_singersCollapsed).toList()),
-        ],
+          );
+        },
       ),
     );
   }
@@ -498,76 +532,93 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _playlistRow(List<PlaylistCard> cards) {
+  Widget _playlistRow(List<PlaylistCard> cards, double cover) {
     return SizedBox(
-      height: 166,
+      height: cover + 70,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
         itemCount: cards.length,
         separatorBuilder: (context, _) => const SizedBox(width: HubSpace.s2),
-        itemBuilder: (context, i) => _playlistCard(cards[i]),
+        itemBuilder: (context, i) => _playlistCard(cards[i], cover),
       ),
     );
   }
 
-  Widget _hotRow(List<Song> hot) {
+  /// 热门新歌（纵向紧凑列表）：小封面 + 歌名/歌手 + 播放箭头。
+  Widget _hotList(List<Song> hot, int count, double rowH) {
+    return Column(
+      children: [
+        for (var i = 0; i < count && i < hot.length; i++)
+          _hotTile(hot, i, rowH),
+      ],
+    );
+  }
+
+  Widget _hotTile(List<Song> hot, int i, double rowH) {
     final s = widget.services;
+    final song = hot[i];
+    // 行高富余时封面临时放大一点，避免"小图 + 大片空"显得松散。
+    final coverSize = (rowH - 18).clamp(44.0, 60.0).toDouble();
     return SizedBox(
-      height: 156,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-        itemCount: hot.length,
-        separatorBuilder: (context, _) => const SizedBox(width: HubSpace.s2),
-        itemBuilder: (context, i) {
-          final song = hot[i];
-          return SizedBox(
-            width: 104,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                s.hub.playInQueue(hot, i);
-                showPlayer(context, s);
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(HubRadius.m),
-                    child: SizedBox(
-                      width: 104,
-                      height: 104,
-                      child: FutureBuilder<String>(
-                        future: s.covers.urlOf(song),
-                        builder: (context, snap) => CoverImage(
-                          services: s,
-                          url: snap.data ?? '',
-                          placeholder: _coverPlaceholder(),
-                        ),
-                      ),
+      height: rowH,
+      child: InkWell(
+        onTap: () {
+          s.hub.playInQueue(hot, i);
+          showPlayer(context, s);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(HubRadius.s),
+                child: SizedBox(
+                  width: coverSize,
+                  height: coverSize,
+                  child: FutureBuilder<String>(
+                    future: s.covers.urlOf(song),
+                    builder: (context, snap) => CoverImage(
+                      services: s,
+                      url: snap.data ?? '',
+                      placeholder:
+                          _coverPlaceholder(iconSize: coverSize * 0.45),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(song.name,
+                ),
+              ),
+              const SizedBox(width: HubSpace.s3),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      song.name,
                       style: TextStyle(
-                          fontSize: HubFont.body + 0.5,
+                          fontSize: HubFont.song,
                           fontWeight: FontWeight.w500,
                           color: HubColors.txt),
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 1),
-                  Text(song.artist,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      song.artist,
                       style: TextStyle(
                           fontSize: HubFont.cap, color: HubColors.txtDim),
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                ],
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+              const SizedBox(width: HubSpace.s2),
+              const Icon(Icons.play_arrow_rounded,
+                  size: 20, color: HubColors.txtDim),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -642,11 +693,11 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 推荐歌单卡片：真实封面（1:1）+ 标题 + 曲目数/播放量；点开歌单页。
-  Widget _playlistCard(PlaylistCard card) {
+  /// 推荐歌单卡片：真实封面（1:1）+ 标题（两行）+ 曲目数/播放量；点开歌单页。
+  Widget _playlistCard(PlaylistCard card, double cover) {
     final s = widget.services;
     return SizedBox(
-      width: 112,
+      width: cover,
       child: GestureDetector(
         onTap: () {
           Navigator.of(context).push(MaterialPageRoute(
@@ -660,8 +711,8 @@ class SearchPageState extends State<SearchPage> {
             ClipRRect(
               borderRadius: BorderRadius.circular(HubRadius.m),
               child: SizedBox(
-                width: 112,
-                height: 112,
+                width: cover,
+                height: cover,
                 child: _playlistCover(card.cover),
               ),
             ),
@@ -670,8 +721,9 @@ class SearchPageState extends State<SearchPage> {
                 style: TextStyle(
                     fontSize: HubFont.song,
                     fontWeight: FontWeight.w600,
+                    height: 1.25,
                     color: HubColors.txt),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis),
             const SizedBox(height: 2),
             Text(card.metaText,
@@ -693,11 +745,11 @@ class SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _coverPlaceholder() => Container(
+  Widget _coverPlaceholder({double iconSize = 34}) => Container(
         color: HubColors.bgCard,
         alignment: Alignment.center,
-        child: const Icon(Icons.music_note_rounded,
-            size: 34, color: HubColors.txtDim),
+        child: Icon(Icons.music_note_rounded,
+            size: iconSize, color: HubColors.txtDim),
       );
 
   /// 点热门歌手等固定入口：填词并搜索。
@@ -733,10 +785,18 @@ class SearchPageState extends State<SearchPage> {
   }
 }
 
-/// 首页首屏骨架：与真实板块同构（标题条 + 横向卡片 + 歌手圆），整体一套脉冲，
-/// 数据到了就地替换，不出现"先空白再突然弹出"的跳版。
+/// 首页首屏骨架：与真实板块同构（歌单大卡 + 新歌纵向列表 + 歌手圆），
+/// 尺寸由 _home 按可用高度传入，数据到了就地替换、不跳版。
 class _HomeSkeleton extends StatefulWidget {
-  const _HomeSkeleton();
+  const _HomeSkeleton({
+    required this.playlistCover,
+    required this.hotRows,
+    required this.hotRowH,
+  });
+
+  final double playlistCover;
+  final int hotRows;
+  final double hotRowH;
 
   @override
   State<_HomeSkeleton> createState() => _HomeSkeletonState();
@@ -757,6 +817,7 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
 
   @override
   Widget build(BuildContext context) {
+    final cover = widget.playlistCover;
     return FadeTransition(
       opacity: Tween<double>(begin: 0.35, end: 0.9).animate(
         CurvedAnimation(parent: _c, curve: Curves.easeInOut),
@@ -765,10 +826,54 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _head(),
-          _cardRow(112, 3),
+          SizedBox(
+            height: cover + 70,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+              itemCount: 3,
+              separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s2),
+              itemBuilder: (_, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _box(cover, cover, 12),
+                  const SizedBox(height: 8),
+                  _box(cover * 0.86, 11, 5),
+                  const SizedBox(height: 6),
+                  _box(cover * 0.55, 11, 5),
+                  const SizedBox(height: 8),
+                  _box(cover * 0.5, 9, 4),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: HubSpace.s4),
           _head(),
-          _cardRow(104, 4),
+          for (var i = 0; i < widget.hotRows; i++)
+            SizedBox(
+              height: widget.hotRowH,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
+                child: Row(
+                  children: [
+                    _box(44, 44, 8),
+                    const SizedBox(width: HubSpace.s3),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _box(150, 11, 5),
+                          const SizedBox(height: 7),
+                          _box(90, 9, 4),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: HubSpace.s4),
           _head(width: 72),
           const SizedBox(height: HubSpace.s2),
@@ -798,27 +903,6 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
         padding: const EdgeInsets.fromLTRB(
             HubSpace.s4, 0, HubSpace.s4, HubSpace.s2),
         child: _box(width, 14, 5),
-      );
-
-  Widget _cardRow(double size, int count) => SizedBox(
-        height: size + 48,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: HubSpace.s4),
-          itemCount: count,
-          separatorBuilder: (_, _) => const SizedBox(width: HubSpace.s2),
-          itemBuilder: (_, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _box(size, size, 12),
-              const SizedBox(height: 8),
-              _box(size * 0.82, 11, 5),
-              const SizedBox(height: 6),
-              _box(size * 0.5, 9, 4),
-            ],
-          ),
-        ),
       );
 
   Widget _box(double w, double h, double r) => Container(
