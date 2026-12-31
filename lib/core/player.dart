@@ -14,6 +14,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'download_manager.dart';
+import 'local_audio_server.dart';
 import 'playback_state.dart';
 import 'song.dart';
 
@@ -76,6 +77,10 @@ class HubPlayer extends ChangeNotifier {
   final PlaybackStore store;
 
   final AudioPlayer _player = AudioPlayer();
+
+  /// 正在下载的半成品文件走本地 HTTP 渐进流播放：ExoPlayer 对本地文件在打开时
+  /// 按当时长度封顶，播到半成品末尾就提前 completed（静音等下载完才续播）。
+  final LocalAudioServer _audioServer = LocalAudioServer();
 
   Song? current;
   String error = '';
@@ -355,9 +360,31 @@ class HubPlayer extends ChangeNotifier {
     try {
       // 带媒体信息播（just_audio_background）：锁屏/通知栏有歌名与控制按钮。
       // 封面用搜索行里带的 URL（没有就不带图，避免为通知再打一次接口）。
-      await _player.setAudioSource(
-        AudioSource.file(path, tag: _mediaItem(song)),
-      );
+      // 下载中：走本地 HTTP 渐进流（Content-Length=真实总长，未下到的字节
+      // 阻塞等待追加），避免半成品文件播到当前长度被 ExoPlayer 判定播完。
+      // 已下载完：直接播本地文件。
+      final downloading =
+          downloads.jobOf(song)?.state == JobState.downloading;
+      AudioSource source;
+      if (downloading) {
+        final url = await _audioServer.register(
+          key: '${song.src}/${song.id}',
+          filePath: path,
+          total: () {
+            final j = downloads.jobOf(song);
+            if (j?.total != null && j!.total! > 0) return j.total;
+            return song.hasSize ? song.bytes : null;
+          },
+          done: () {
+            final j = downloads.jobOf(song);
+            return j == null || j.state != JobState.downloading;
+          },
+        );
+        source = AudioSource.uri(Uri.parse(url), tag: _mediaItem(song));
+      } else {
+        source = AudioSource.file(path, tag: _mediaItem(song));
+      }
+      await _player.setAudioSource(source);
       _hasSource = true;
       if (!identical(current, song)) return;
       // 冷启动恢复/失败重试：从上次停住处续播（新歌 resume=0 不 seek）。
@@ -454,6 +481,7 @@ class HubPlayer extends ChangeNotifier {
   void dispose() {
     _sleepTimer?.cancel();
     _persist();
+    _audioServer.close();
     _player.dispose();
     super.dispose();
   }
