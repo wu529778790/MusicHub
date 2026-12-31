@@ -395,7 +395,9 @@ class SearchPageState extends State<SearchPage> {
       'searching' => ('搜索中…', HubColors.txtDim),
       'probing' => ('探测中 ${b.probed}', HubColors.txtDim),
       'error' => (b.error.isEmpty ? '出错了' : b.error, HubColors.danger),
-      _ => ('${b.rows.length} 首', HubColors.txtDim),
+      _ => (b.rows.isEmpty
+          ? '0 首 · 付费/试听片段已过滤'
+          : '${b.rows.length} 首', HubColors.txtDim),
     };
     return Padding(
       padding:

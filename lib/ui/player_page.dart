@@ -2,7 +2,10 @@
 /// 从屏幕底部滑入（覆盖式路由）。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';
@@ -47,6 +50,10 @@ class _PlayerPageState extends State<PlayerPage> {
   final _lyricCtl = ScrollController();
   static const _lineH = 34.0;
 
+  /// 歌词自动跟随开关：用户手动拖动时暂停跟随，停手 4 秒后恢复。
+  bool _lyricFollow = true;
+  Timer? _lyricFollowTimer;
+
   // ---- seek 拖动状态 ----
   bool _dragging = false;
   double _dragValue = 0;
@@ -58,6 +65,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _lyricCtl.dispose();
     _curLine.dispose();
+    _lyricFollowTimer?.cancel();
     super.dispose();
   }
 
@@ -240,7 +248,8 @@ class _PlayerPageState extends State<PlayerPage> {
         builder: (context, cur, _) {
           if (cur >= 0) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!_lyricCtl.hasClients) return;
+              // 用户手动拖动查看期间不抢滚动，停手 4 秒后恢复跟随。
+              if (!_lyricFollow || !_lyricCtl.hasClients) return;
               final target = (cur * _lineH -
                       _lyricCtl.position.viewportDimension / 2 +
                       _lineH / 2)
@@ -248,7 +257,19 @@ class _PlayerPageState extends State<PlayerPage> {
               _lyricCtl.jumpTo(target);
             });
           }
-          return ListView.builder(
+          return NotificationListener<UserScrollNotification>(
+            onNotification: (n) {
+              if (n.direction != ScrollDirection.idle) {
+                _lyricFollow = false;
+                _lyricFollowTimer?.cancel();
+                _lyricFollowTimer =
+                    Timer(const Duration(seconds: 4), () {
+                  _lyricFollow = true;
+                });
+              }
+              return false;
+            },
+            child: ListView.builder(
             controller: _lyricCtl,
             padding: EdgeInsets.symmetric(
                 vertical: _lyricCtl.hasClients
@@ -271,6 +292,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+          ),
           );
         },
       ),
