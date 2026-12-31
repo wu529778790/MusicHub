@@ -49,7 +49,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 当前行号用 ValueNotifier（播放进度每帧都来，setState 会撞上 build 期）。
   final _curLine = ValueNotifier<int>(-1);
   final _lyricCtl = ScrollController();
-  static const _lineH = 34.0;
+  static const _lineH = 36.0;
+  int _lastScrollCur = -1;
 
   /// 歌词自动跟随开关：用户手动拖动时暂停跟随，停手 4 秒后恢复。
   bool _lyricFollow = true;
@@ -86,6 +87,7 @@ class _PlayerPageState extends State<PlayerPage> {
               _lyricKey = _songKey(song);
               _lyricLines = const [];
               _curLine.value = -1;
+              _lastScrollCur = -1;
               _loadLyric(song);
             }
             return Column(
@@ -237,74 +239,100 @@ class _PlayerPageState extends State<PlayerPage> {
                 TextStyle(fontSize: HubFont.body, color: HubColors.txtDim)),
       );
     }
-    // 滚到当前行（行高固定，直接算偏移）。
-    return ShaderMask(
-      shaderCallback: (bounds) => const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Colors.transparent,
-          Colors.white,
-          Colors.white,
-          Colors.transparent,
-        ],
-        stops: [0, 0.18, 0.82, 1],
-      ).createShader(bounds),
-      blendMode: BlendMode.dstIn,
-      child: ValueListenableBuilder<int>(
-        valueListenable: _curLine,
-        builder: (context, cur, _) {
-          if (cur >= 0) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              // 用户手动拖动查看期间不抢滚动，停手 4 秒后恢复跟随。
-              if (!_lyricFollow || !_lyricCtl.hasClients) return;
-              final target = (cur * _lineH -
-                      _lyricCtl.position.viewportDimension / 2 +
-                      _lineH / 2)
-                  .clamp(0.0, _lyricCtl.position.maxScrollExtent);
-              _lyricCtl.jumpTo(target);
-            });
-          }
-          return NotificationListener<UserScrollNotification>(
-            onNotification: (n) {
-              if (n.direction != ScrollDirection.idle) {
-                _lyricFollow = false;
-                _lyricFollowTimer?.cancel();
-                _lyricFollowTimer =
-                    Timer(const Duration(seconds: 4), () {
-                  _lyricFollow = true;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportH = constraints.maxHeight;
+        // 上下各留半屏留白 ⇒ 任意一行（包括最后一行）都能滚到视口正中。
+        final vPad = ((viewportH - _lineH) / 2).clamp(0.0, viewportH);
+        return ShaderMask(
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0, 0.14, 0.86, 1],
+          ).createShader(bounds),
+          blendMode: BlendMode.dstIn,
+          child: ValueListenableBuilder<int>(
+            valueListenable: _curLine,
+            builder: (context, cur, _) {
+              if (cur >= 0 && cur != _lastScrollCur) {
+                _lastScrollCur = cur;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  // 用户手动拖动查看期间不抢滚动，停手 4 秒后恢复跟随。
+                  if (!_lyricFollow) return;
+                  _scrollToLine(cur);
                 });
               }
-              return false;
-            },
-            child: ListView.builder(
-            controller: _lyricCtl,
-            padding: EdgeInsets.symmetric(
-                vertical: _lyricCtl.hasClients
-                    ? _lyricCtl.position.viewportDimension / 2 - _lineH / 2
-                    : 120),
-            itemExtent: _lineH,
-            itemCount: lines.length,
-            itemBuilder: (context, i) => Container(
-              alignment: Alignment.center,
-              child: Text(
-                lines[i].text,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: i == cur ? HubFont.song + 1 : HubFont.song,
-                  fontWeight:
-                      i == cur ? FontWeight.w700 : FontWeight.w400,
-                  color: i == cur ? HubColors.txt : HubColors.txtDim,
+              return NotificationListener<UserScrollNotification>(
+                onNotification: (n) {
+                  if (n.direction != ScrollDirection.idle) {
+                    _lyricFollow = false;
+                    _lyricFollowTimer?.cancel();
+                    _lyricFollowTimer = Timer(const Duration(seconds: 4), () {
+                      _lyricFollow = true;
+                      // 恢复跟随时立刻把当前行滚回正中。
+                      final curNow = _curLine.value;
+                      if (curNow >= 0 && mounted) _scrollToLine(curNow);
+                    });
+                  }
+                  return false;
+                },
+                child: ListView.builder(
+                  controller: _lyricCtl,
+                  padding: EdgeInsets.symmetric(vertical: vPad),
+                  itemExtent: _lineH,
+                  itemCount: lines.length,
+                  itemBuilder: (context, i) {
+                    final active = i == cur;
+                    return Container(
+                      alignment: Alignment.center,
+                      child: AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        style: TextStyle(
+                          fontSize:
+                              active ? HubFont.song + 4 : HubFont.song,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w400,
+                          color: active ? HubColors.txt : HubColors.txtDim,
+                        ),
+                        child: Text(
+                          lines[i].text,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+              );
+            },
           ),
-          );
-        },
-      ),
+        );
+      },
     );
+  }
+
+  /// 把第 index 行滚到视口正中（留白对称 ⇒ 目标偏移恰为 index * 行高）。
+  void _scrollToLine(int index, {bool animate = true}) {
+    if (!_lyricCtl.hasClients) return;
+    final pos = _lyricCtl.position;
+    final maxExtent = pos.maxScrollExtent > 0 ? pos.maxScrollExtent : 0.0;
+    final target = (index * _lineH).clamp(0.0, maxExtent).toDouble();
+    if ((pos.pixels - target).abs() < 1) return;
+    if (animate && mounted) {
+      _lyricCtl.animateTo(target,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic);
+    } else {
+      _lyricCtl.jumpTo(target);
+    }
   }
 
   Future<void> _loadLyric(Song song) async {
@@ -317,7 +345,16 @@ class _PlayerPageState extends State<PlayerPage> {
               .lyric(s.session, song, 'both')
               .timeout(const Duration(seconds: 10));
       if (_lyricKey != _songKey(song)) return;
-      setState(() => _lyricLines = parseLrc(text));
+      final parsed = parseLrc(text);
+      setState(() => _lyricLines = parsed);
+      if (parsed.isNotEmpty) {
+        // 歌词到位后先把首行/当前行滚到正中（不然会贴在顶部或底部）。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _lyricLines.isEmpty) return;
+          final cur = _curLine.value < 0 ? 0 : _curLine.value;
+          _scrollToLine(cur, animate: false);
+        });
+      }
     } catch (_) {
       if (_lyricKey == _songKey(song)) {
         setState(() => _lyricLines = const []);
@@ -327,6 +364,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   // ---------- 进度 ----------
   Widget _seek(HubPlayer hub) {
+    final s = widget.services;
     return StreamBuilder<Duration>(
       stream: hub.positionStream,
       builder: (context, snap) {
@@ -347,75 +385,147 @@ class _PlayerPageState extends State<PlayerPage> {
             v = _pendingSeek!.clamp(0.0, 1.0);
           }
         }
+        // 三层进度条第二层：已下载进度（下载完 = 全程，下载中按字节比例）。
+        final job =
+            hub.current == null ? null : s.downloads.jobOf(hub.current!);
+        var downloaded = 0.0;
+        if (job != null) {
+          if (job.state == JobState.done) {
+            downloaded = 1.0;
+          } else if (job.total != null && job.total! > 0) {
+            downloaded = (job.received / job.total!).clamp(0.0, 1.0);
+          } else if (job.received > 0 && hub.current!.hasSize) {
+            downloaded =
+                (job.received / hub.current!.bytes).clamp(0.0, 1.0);
+          }
+        }
+        if (downloaded < v) downloaded = v;
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: Column(
             children: [
               SizedBox(
-                height: 48,
+                height: 42,
                 child: LayoutBuilder(
                   builder: (context, c) {
-                    // Slider 轨道几何：左右各留 overlayRadius(12) 的边距。
-                    final thumbX = 12 + v * (c.maxWidth - 24);
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.center,
-                      children: [
-                        SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 4,
-                            // 缓冲时隐藏小圆点，由下面的小转圈代替（同一位置）。
-                            thumbShape: RoundSliderThumbShape(
-                                enabledThumbRadius: hub.buffering ? 0 : 7),
-                            overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12),
-                            activeTrackColor: HubColors.barFill,
-                            inactiveTrackColor: HubColors.barTrack,
-                            thumbColor: HubColors.txt,
-                            overlayColor: HubColors.bgHover,
-                          ),
-                          child: Slider(
-                            value: v,
-                            onChanged: dur.inMilliseconds <= 0
-                                ? null
-                                : (x) => setState(() {
-                                      _dragging = true;
-                                      _dragValue = x;
-                                    }),
-                            onChangeEnd: (x) {
-                              hub.seekTo(Duration(
-                                  milliseconds:
-                                      (x * dur.inMilliseconds).round()));
-                              setState(() {
-                                _dragging = false;
-                                _pendingSeek = x;
-                              });
-                              // 兜底清理：位置流异常追不上时 3 秒后交还显示权。
-                              Future.delayed(const Duration(seconds: 3), () {
-                                if (mounted && _pendingSeek == x) {
-                                  setState(() => _pendingSeek = null);
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                        // 缓冲指示放在进度条小点上（大播放键不再套转圈）。
-                        if (hub.buffering)
-                          Positioned(
-                            left: thumbX - 8,
-                            top: 16,
-                            child: const IgnorePointer(
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: HubColors.txt,
-                                ),
+                    final w = c.maxWidth;
+                    final canSeek = dur.inMilliseconds > 0;
+                    const cy = 21.0; // 轨道中心线
+                    void startDrag(double dx) {
+                      if (!canSeek) return;
+                      setState(() {
+                        _dragging = true;
+                        _dragValue = (dx / w).clamp(0.0, 1.0);
+                      });
+                    }
+
+                    void commit() {
+                      if (!canSeek) return;
+                      final x = _dragValue;
+                      hub.seekTo(Duration(
+                          milliseconds: (x * dur.inMilliseconds).round()));
+                      setState(() {
+                        _dragging = false;
+                        _pendingSeek = x;
+                      });
+                      // 兜底清理：位置流异常追不上时 3 秒后交还显示权。
+                      Future.delayed(const Duration(seconds: 3), () {
+                        if (mounted && _pendingSeek == x) {
+                          setState(() => _pendingSeek = null);
+                        }
+                      });
+                    }
+                    final thumbX = v * w;
+                    BoxDecoration track(Color color) => BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(2),
+                        );
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => startDrag(d.localPosition.dx),
+                      onTapUp: (_) => commit(),
+                      onHorizontalDragStart: (d) =>
+                          startDrag(d.localPosition.dx),
+                      onHorizontalDragUpdate: (d) {
+                        if (!canSeek) return;
+                        setState(() {
+                          _dragging = true;
+                          _dragValue =
+                              (d.localPosition.dx / w).clamp(0.0, 1.0);
+                        });
+                      },
+                      onHorizontalDragEnd: (_) => commit(),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 42,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            // 最底层：未下载段（暗）
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: cy - 2,
+                              child: Container(
+                                  height: 4,
+                                  decoration:
+                                      track(HubColors.barTrack)),
+                            ),
+                            // 第二层：已下载未播放段（略亮）
+                            Positioned(
+                              left: 0,
+                              top: cy - 2,
+                              child: Container(
+                                width: w * downloaded,
+                                height: 4,
+                                decoration:
+                                    track(HubColors.barBuffered),
                               ),
                             ),
-                          ),
-                      ],
+                            // 最上层：已播放段（最亮）
+                            Positioned(
+                              left: 0,
+                              top: cy - 2,
+                              child: Container(
+                                width: w * v,
+                                height: 4,
+                                decoration: track(HubColors.barFill),
+                              ),
+                            ),
+                            // 缓冲转圈画在小点上（大播放键不再套外圈）
+                            if (hub.buffering)
+                              Positioned(
+                                left: thumbX - 8,
+                                top: cy - 8,
+                                child: const IgnorePointer(
+                                  child: SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: HubColors.txt,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Positioned(
+                                left: thumbX - 6,
+                                top: cy - 6,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: 12,
+                                    height: 12,
+                                    decoration: const BoxDecoration(
+                                      color: HubColors.txt,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),

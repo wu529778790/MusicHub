@@ -31,8 +31,9 @@ abstract final class HubColors {
   static const danger = Color(0xFFFF453A);
 
   // ---- 进度条亮度分级（白色只给"正在发生"，完成态退到灰）----
-  static const barTrack = Color(0xFF3A3A3C);
-  static const barFill = Color(0xFFF5F5F7);
+  static const barTrack = Color(0xFF3A3A3C); // 未下载段
+  static const barBuffered = Color(0xFF67676C); // 已下载未播放段（略亮）
+  static const barFill = Color(0xFFF5F5F7); // 已播放段
   static const barDone = Color(0xFF555559);
 }
 
