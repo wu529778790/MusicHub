@@ -70,13 +70,14 @@ class SearchPageState extends State<SearchPage> {
       builder: (context, _) {
         final atHome = engine.keyword.isEmpty || _showHome;
         // 扁平化结果：不按源分组（用户只关心能不能听），同名词去重——
-        // 不同源搜到同一首歌只留一条，先到的源优先。仍在搜索/探测的源块
-        // 铺骨架占位；探测完被滤成 0 行的块不出任何行。
+        // 不同源搜到同一首歌只留一条，先到的源优先。只展示探测完（done）的块：
+        // 探测中的块行还没定稿（缺直链/可能是试听片段，收尾会被滤掉），提前
+        // 展示并可点击会出现「点了播失败、随后这行又消失」。未完成的块铺骨架。
         final songs = <Song>[];
         final loadingBlocks = <SourceBlock>[];
         final seen = <String>{};
         for (final b in atHome ? const <SourceBlock>[] : engine.blocks) {
-          if (b.rows.isEmpty) {
+          if (b.phase != 'done') {
             if (b.phase == 'searching' || b.phase == 'probing') {
               loadingBlocks.add(b);
             }
