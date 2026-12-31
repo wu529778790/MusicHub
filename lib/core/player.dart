@@ -137,7 +137,7 @@ class HubPlayer extends ChangeNotifier {
       );
       _hasSource = true;
       await _player.seek(pos);
-      await _player.play();
+      unawaited(_player.play());
     } catch (e) {
       error = '播放失败：${_cleanErr(e)}';
     }
@@ -289,7 +289,9 @@ class HubPlayer extends ChangeNotifier {
       // 冷启动恢复/失败重试：从上次停住处续播（新歌 resume=0 不 seek）。
       if (resume > Duration.zero) await _player.seek(resume);
       if (!identical(current, song)) return;
-      await _player.play();
+      // just_audio 的 play() Future 直到暂停/播完才完成，不能 await：
+      // 否则 _preparing 整个播放期都为 true，UI 一直显示「缓冲中…」转圈。
+      unawaited(_player.play());
       _resumePos = Duration.zero;
       _persist();
     } catch (e) {
@@ -317,12 +319,16 @@ class HubPlayer extends ChangeNotifier {
     // 播完停在结尾后点播放 = 从头再放（completed 状态下裸 play() 是空操作）。
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
-      await _player.play();
+      unawaited(_player.play());
       notifyListeners();
       _persist();
       return;
     }
-    _player.playing ? await _player.pause() : await _player.play();
+    if (_player.playing) {
+      await _player.pause();
+    } else {
+      unawaited(_player.play());
+    }
     notifyListeners();
     _persist();
   }
