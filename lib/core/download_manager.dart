@@ -59,6 +59,8 @@ class DownloadManager extends ChangeNotifier {
   Future<void> start(Song song) async {
     final job = _jobs.putIfAbsent(keyOf(song), () => DownloadJob(song));
     if (job.state == JobState.downloading) return;
+    // 已完成的任务不重复下载（误点不整首重下）；要重下走失败态或重启会话。
+    if (job.state == JobState.done) return;
     job
       ..state = JobState.downloading
       ..error = ''
