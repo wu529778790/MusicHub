@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_services.dart';
 import '../core/song.dart';
+import 'cover_image.dart';
 import 'player_page.dart';
 import 'theme.dart';
 
@@ -127,12 +128,11 @@ class _MiniCover extends StatelessWidget {
           future: services.covers.urlOf(song),
           builder: (context, snap) {
             final url = snap.data ?? '';
-            if (url.isEmpty) return _placeholder;
-            return Image.network(url,
-                fit: BoxFit.cover,
-                loadingBuilder: (_, child, progress) =>
-                    progress == null ? child : _placeholder,
-                errorBuilder: (_, _, _) => _placeholder);
+            return CoverImage(
+              services: services,
+              url: url,
+              placeholder: _placeholder,
+            );
           },
         ),
       ),

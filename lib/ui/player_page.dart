@@ -12,6 +12,7 @@ import '../core/download_manager.dart';
 import '../core/player.dart';
 import '../core/song.dart';
 import '../core/sources/registry.dart';
+import 'cover_image.dart';
 import 'theme.dart';
 
 /// 任意页面调这个打开播放页（底部滑入）。
@@ -166,9 +167,10 @@ class _PlayerPageState extends State<PlayerPage> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(HubRadius.l),
               child: hasImg
-                  ? Image.network(url,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => _artPlaceholder())
+                  ? CoverImage(
+                      services: widget.services,
+                      url: url,
+                      placeholder: _artPlaceholder())
                   : _artPlaceholder(),
             ),
           );

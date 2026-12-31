@@ -4,9 +4,19 @@
 /// 过期后允许重试——网络抖动导致的取不到不该让封面缺席整个会话。
 library;
 
+import 'dart:typed_data';
+
 import 'song.dart';
 import 'sources/http_session.dart';
 import 'sources/registry.dart';
+
+/// 封面图请求头：网易 CDN 对 Dart 默认 UA 直接回 403（实测 p1.music.126.net
+/// Dart/3.11 → 403，浏览器 UA → 200）。
+const Map<String, String> kCoverHeaders = {
+  'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
+};
 
 class CoverCache {
   CoverCache(this._session);
@@ -17,6 +27,47 @@ class CoverCache {
   /// 负缓存（取到空串）记录时间，TTL 过后清掉重试。
   final Map<String, DateTime> _negAt = {};
   static const _negTtl = Duration(minutes: 5);
+
+  // ---- 封面图字节（CoverImage 用）----
+  final Map<String, Future<Uint8List?>> _bytes = {};
+  final Map<String, DateTime> _bytesFailAt = {};
+  static const _maxBytesCache = 160;
+
+  /// 取封面图原始字节（带内存缓存 + 失败负缓存）。
+  Future<Uint8List?> bytesOf(String raw) {
+    final url = _https(raw);
+    if (url.isEmpty) return Future.value(null);
+    final failAt = _bytesFailAt[url];
+    if (failAt != null) {
+      if (DateTime.now().difference(failAt) < _negTtl) {
+        return Future.value(null);
+      }
+      _bytesFailAt.remove(url);
+      _bytes.remove(url);
+    }
+    if (_bytes.length > _maxBytesCache) _bytes.clear();
+    return _bytes.putIfAbsent(url, () async {
+      final b = await _fetchBytes(raw);
+      if (b == null) _bytesFailAt[url] = DateTime.now();
+      return b;
+    });
+  }
+
+  Future<Uint8List?> _fetchBytes(String raw) async {
+    final candidates = [
+      _https(raw),
+      if (raw.startsWith('http://')) raw, // https 升级失败回退原链接
+    ];
+    for (final u in candidates) {
+      try {
+        final r = await _session.get(u,
+            headers: kCoverHeaders,
+            timeout: const Duration(seconds: 10));
+        if (r.ok && r.bodyBytes.isNotEmpty) return r.bodyBytes;
+      } catch (_) {}
+    }
+    return null;
+  }
 
   Future<String> urlOf(Song song) {
     if (song.cover.isNotEmpty) return Future.value(_https(song.cover));
