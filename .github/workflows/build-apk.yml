@@ -23,6 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 正式签名密钥：CI 与本地共用同一 jks（签名不一致会导致 app 内更新 -7 装不上）。
+      # 密钥库 base64 + 口令走仓库 Secret，文件本身不入库。
+      - name: 还原签名密钥
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/musichub-release.jks
+          cat > android/keystore.properties <<EOF
+          storeFile=musichub-release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          test -s android/app/musichub-release.jks && echo "签名密钥已就位"
+
       # JDK 17：runner 默认 JDK 25 会让 Flutter 的 Gradle 构建失败
       # （报错只有一行版本号，如 25.0.5.1），与本机约定一致锁 17。
       - uses: actions/setup-java@v5
