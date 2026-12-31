@@ -23,6 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # JDK 17：runner 默认 JDK 25 会让 Flutter 的 Gradle 构建失败
+      # （报错只有一行版本号，如 25.0.5.1），与本机约定一致锁 17。
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       # 与本机开发环境同版本，避免 CI/本地行为漂移。
       - uses: subosito/flutter-action@v2
         with:
