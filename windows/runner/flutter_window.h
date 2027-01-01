@@ -23,6 +23,12 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // The window stays hidden until the first frame; if the Dart side never
+  // starts there is never a frame. After a grace period, show the window and
+  // explain (see WM_TIMER in MessageHandler).
+  static constexpr UINT kStartupWatchdogTimerId = 0x4D48;
+  static constexpr UINT kStartupWatchdogMs = 10000;
+
   // The project to run.
   flutter::DartProject project_;
 
