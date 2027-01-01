@@ -44,6 +44,7 @@ dependencies:
   open_filex: ^5.0.0
   just_audio_media_kit: ^2.1.0
   archive: ^4.8.3
+  material_ui: ^1.14.0
 
 dev_dependencies:
   flutter_test:
@@ -61,6 +62,12 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+
+  # Apple 平台插件走 Swift Package Manager（仓库不带 Podfile，macOS 原生插件全部自带
+  # Package.swift）。写在项目里而不是各机器的全局 flutter config：本地 / CI / 任何
+  # 克隆者口径一致——Flutter 3.41 默认仍是关的，关着会回退 CocoaPods 找 Podfile。
+  config:
+    enable-swift-package-manager: true
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

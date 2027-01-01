@@ -1,7 +1,7 @@
 /// 歌曲行 —— 搜索/收藏/下载页共用：封面 + 标题 + 徽章 + 状态图标 + 行内进度。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';

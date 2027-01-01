@@ -218,7 +218,7 @@ Future<ThirdpartyResult?> neteaseUrl(HttpSession c, String songid) async {
         timeout: const Duration(seconds: 15));
     if (resp.ok) {
       final p = parseJfjt(resp.body);
-      if (p != null) return payload(c, p.$1, p.$2);
+      if (p != null) return await payload(c, p.$1, p.$2);
     }
   } catch (_) {}
   if (!_wynoflac) {
@@ -233,7 +233,7 @@ Future<ThirdpartyResult?> neteaseUrl(HttpSession c, String songid) async {
           break;
         }
         if (p.$3 != 0) continue;
-        return payload(c, p.$1, p.$2);
+        return await payload(c, p.$1, p.$2);
       } catch (_) {}
     }
   }
@@ -241,7 +241,7 @@ Future<ThirdpartyResult?> neteaseUrl(HttpSession c, String songid) async {
     final h = await c.get(haitangwWyUrl(songid, 'jymaster'), timeout: const Duration(seconds: 12));
     if (h.ok) {
       final link = parseHaitangw(h.body);
-      if (link != '') return payload(c, link, 0);
+      if (link != '') return await payload(c, link, 0);
     }
   } catch (_) {}
   return null;
@@ -254,7 +254,7 @@ Future<ThirdpartyResult?> qqUrl(HttpSession c, String mid) async {
     final r0 = await c.get(qqDirectUrl(mid), timeout: const Duration(seconds: 12));
     if (r0.ok) {
       final p0 = parseQqDirect(r0.body);
-      if (p0 != null) return payload(c, p0.$1, p0.$2);
+      if (p0 != null) return await payload(c, p0.$1, p0.$2);
     }
   } catch (_) {}
   for (final q in kQqQualities) {
@@ -264,11 +264,11 @@ Future<ThirdpartyResult?> qqUrl(HttpSession c, String mid) async {
       final root = jsonDecode(resp.body);
       if (root is! Map) continue;
       final link = asStr(((root['data'] as Map?)?['url']));
-      if (link.startsWith('http')) return payload(c, link, 0);
+      if (link.startsWith('http')) return await payload(c, link, 0);
     } catch (_) {}
   }
   final link2 = await redirectTarget(c, bakaMetingUrl('tencent', mid, '999000'));
-  if (link2 != '') return payload(c, link2, 0);
+  if (link2 != '') return await payload(c, link2, 0);
   return null;
 }
 
@@ -276,13 +276,13 @@ Future<ThirdpartyResult?> qqUrl(HttpSession c, String mid) async {
 Future<ThirdpartyResult?> kugouUrl(HttpSession c, String hash) async {
   for (final br in kKugouBrs) {
     final link = await redirectTarget(c, bakaMetingUrl('kugou', hash, br));
-    if (link != '') return payload(c, link, 0);
+    if (link != '') return await payload(c, link, 0);
   }
   try {
     final r = await c.get(hywUrl('kg', hash, 'flac'), timeout: const Duration(seconds: 12));
     if (r.ok) {
       final p = parseHyw(r.body);
-      if (p != null) return payload(c, p.$1, p.$2);
+      if (p != null) return await payload(c, p.$1, p.$2);
     }
   } catch (_) {}
   return null;

@@ -5,7 +5,7 @@
 /// UI 一律引用这里的令牌，别再各处硬编码颜色/半径/间距/字号。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract final class HubColors {
   // ---- 背景层次（中性深灰，从深到浅）----

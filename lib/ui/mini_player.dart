@@ -2,7 +2,7 @@
 /// 缓冲反馈走副标「缓冲中…」，播放/暂停图标不换成转圈（与大播放键同口径）。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/play_error.dart';

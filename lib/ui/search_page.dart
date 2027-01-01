@@ -2,7 +2,7 @@
 /// 点行 = 带整批可见结果进播放队列并打开播放页。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/home_feed.dart';

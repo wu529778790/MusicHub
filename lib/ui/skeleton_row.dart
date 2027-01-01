@@ -2,7 +2,7 @@
 /// 布局与 SongTile 同构，真行到达后无缝替换、不跳版。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 

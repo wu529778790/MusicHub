@@ -3,7 +3,7 @@
 /// 曲目已按可播放性过滤（免费 320k + 排除试听片段），点行整单进队列播放。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/home_feed.dart';

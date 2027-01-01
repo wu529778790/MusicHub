@@ -31,6 +31,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+# Gradle 9 把构建问题报告写到根工程目录（android/）下的 build/
+/android/build/
 /coverage/
 
 # Symbolication related

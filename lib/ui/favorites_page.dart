@@ -1,7 +1,7 @@
 /// 收藏页 —— 本地收藏列表（收藏先后序），点行播放整表为队列，行尾可取消收藏。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import 'player_page.dart';

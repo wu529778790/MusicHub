@@ -1,7 +1,7 @@
 /// 设置页 —— 只放能改的东西与必要信息：文件命名顺序、输出目录、已启用音源、更新。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/app_settings.dart';

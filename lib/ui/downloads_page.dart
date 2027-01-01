@@ -4,7 +4,7 @@
 /// 重启后仍在列表里、可直接离线点播，也可删除落盘文件。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';

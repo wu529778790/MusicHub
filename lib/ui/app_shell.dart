@@ -1,7 +1,7 @@
 /// 应用壳子 —— 底部导航（搜索/收藏/下载/设置）+ 迷你播放条 + IndexedStack 保页。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/download_manager.dart';

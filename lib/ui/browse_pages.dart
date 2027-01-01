@@ -1,7 +1,7 @@
 /// 首页「查看全部」承载页：全部歌单 / 全部新歌 / 全部排行榜。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/home_feed.dart';

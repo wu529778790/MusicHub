@@ -1,7 +1,7 @@
 /// 歌手承载页：全部热门歌手（网格）+ 单个歌手页（头像 + 可播热歌列表）。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/app_services.dart';
 import '../core/result_merge.dart';

@@ -70,7 +70,7 @@ jobs:
       # 与本机开发环境同版本，避免 CI/本地行为漂移。
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.41.9
+          flutter-version: 3.50.4
           channel: stable
           cache: true
 
@@ -117,7 +117,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.41.9
+          flutter-version: 3.50.4
           channel: stable
           cache: true
 
