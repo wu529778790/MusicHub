@@ -17,7 +17,7 @@
 - **无损下载**：优先取 FLAC 母带/无损，拿不到自动回落 MP3；试听片段自动判别并标记
 - **歌词同步**：.lrc / .lrcx（逐字）歌词解析，播放页滚动显示
 - **收藏与下载管理**：收藏夹、下载队列、已下载本地播放
-- **在线更新**：启动自动检查 GitHub Release，发现新版本弹窗一键升级（Android 下载完自动唤起安装器；Windows 自动解压打开资源管理器覆盖）
+- **在线更新**：启动自动检查 GitHub Release，发现新版本弹窗一键升级（Android 下载完自动唤起安装器；Windows 自动解压打开资源管理器覆盖；macOS 下载完自动退出、原位替换并重新打开）
 
 ## 界面
 
@@ -40,7 +40,14 @@
 3. 首次运行如遇 SmartScreen 提示「已保护你的电脑」，点「更多信息 → 仍要运行」
 4. App 内更新：启动自动检查新版本，点「立即升级」下载完成后会自动解压并打开资源管理器——关掉旧版，把新文件夹里的内容覆盖到旧版目录即可
 
-> 目前提供 Android arm64 包与 Windows x64 便携包；macOS / iOS 为目标平台，代码已在仓库但尚未出包。
+### macOS
+
+1. 到 [Releases](https://github.com/wu529778790/MusicHub/releases/latest) 下载最新通用包（`MusicHub-vX.Y.Z-macos-universal.zip`，Apple Silicon / Intel 通用，macOS 12+）
+2. 双击 zip 解压，把 `MusicHub.app` 拖进「应用程序」文件夹，双击运行；下载的音乐落在「下载」文件夹（`~/Downloads`）
+3. 首次打开会被 Gatekeeper 拦下（本项目没有 Apple 开发者签名、非 App Store 分发，提示「无法验证 MusicHub 是否包含可能危害 Mac 安全或泄露隐私的软件」）：打开「系统设置 → 隐私与安全性」，在「安全性」下方点「仍要打开」；或在终端执行 `xattr -dr com.apple.quarantine /Applications/MusicHub.app` 后再打开
+4. App 内更新：启动自动检查新版本，点「立即升级」下载完成后会自动退出、原位替换为新版并重新打开（要求 App 放在「应用程序」或 `~/Applications` 这类可写位置；若放在只读/临时位置，会改为在访达里定位新版，手动拖进「应用程序」覆盖即可）
+
+> 目前提供 Android arm64 包、Windows x64 便携包与 macOS 通用包（Apple Silicon / Intel）；iOS 为远期目标。
 
 ## ⚠️ 风险提示与免责声明
 
@@ -71,12 +78,14 @@ lib/
       qq_source.dart       QQ（musicu.fcg + QIMEI36 + vkey 逐级回落 + 落月 V2 兜底）
       thirdparty.dart      第三方聚合直链（jfjt/vkeys/baka/HYW，probe 升无损）
       *_lyric.dart         歌词四模块（酷我 xor+zlib+gb18030 / 网易 weapi 并行 / 酷狗 krcs / QQ fcg）
-    updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 安装：Android 唤起安装器 / Windows 解压覆盖）
+    updater.dart         在线更新（GitHub Release 302 直查 + 断点续传下载 + 安装：Android 唤起安装器 /
+                         Windows 解压覆盖 / macOS ditto 解压 + 独立脚本原位替换 .app 并重开）
   ui/
     theme.dart           设计系统令牌（汽水音乐式中性深灰）
     update_dialog.dart   启动更新弹窗（发现新版本 → 一键升级 → 自动安装）
   main.dart        应用壳子（底部导航 搜索/收藏/下载/设置 + 迷你播放条）；
-                   Windows/Linux 播放经 just_audio_media_kit（mpv）桥接
+                   Windows/Linux 播放经 just_audio_media_kit（mpv）桥接，
+                   macOS 走 just_audio 原生（AVFoundation）+ audio_service 媒体键/控制中心
 ```
 
 **音源形态（2026-12-30 拍板）**：四源用 Dart 直接内置进 app（Android 跑不了独立
@@ -93,6 +102,24 @@ weapi / QIMEI RSA）全部带金标向量测试，逐字节对齐。
 - 下载顺序追加写、文件前缀自洽 ⇒ 边下边播的前提
 - Range 起点不符 / 服务端无视 Range ⇒ 拒绝追加，防重复前缀
 - `search` 显式报错、`probe/direct/cover/lyric` 静默降级
+- macOS 出包口径：GitHub 分发、非 App Store，Release 关闭 App Sandbox（否则下载会被塞进
+  `~/Library/Containers/...` 用户找不到，且 App 无法原位替换自己）；无开发者证书 → ad-hoc 签名；
+  zip 必须用 `ditto` 打包/解压（Dart `archive` 解出来主程序没有可执行位，App 打不开）；
+  正式包 `ARCHS = arm64 x86_64` 打通用二进制（Apple Silicon + Intel 一个包通吃）；部署目标 12.0（Xcode 27 的 SDK 下限）
+- **AVFoundation 不嗅探 HTTP 字节流**（macOS 真机实测）：半成品的本地流 URL 没扩展名 +
+  `Content-Type: octet-stream` 时直接报 `-11828 FileFormatNotRecognized`，同文件走 `file://`
+  却能播；ExoPlayer/mpv 都嗅探所以 Android/Windows 从未暴露。`LocalAudioServer` 现在 URL 带
+  扩展名 + Content-Type 按扩展名给具体音频类型。ATS 与此无关（回环默认豁免）
+- **通用包依赖 Flutter ≥ 3.47**：Xcode 27 的 `lipo -verify_arch` 只接受一个架构参数，Flutter 3.41
+  的通用包校验一次传两个必挂（上游 2026-06 修复 `879ec7d5`）。本项目已升 **3.50.4**（本机与 CI
+  三处 `flutter-version` 同步），别降回 3.4x
+- **Android 工具链随 Flutter 3.50 硬性升级**：Gradle 插件要求 Gradle ≥ 9.3.1 / AGP ≥ 9.1.1
+  （项目现为 Gradle 9.5.0 · AGP 9.3.1 · Kotlin 2.4.20，与 3.50 模板一致）。`gradle.properties` 里的
+  `android.builtInKotlin=false` / `android.newDsl=false` 是模板与 migrator 的既定口径，**别删**
+  （删了每次构建会被自动加回）：内置 Kotlin 关闭时 Flutter Gradle 插件会代为应用 `kotlin-android`，
+  `MainActivity.kt` 才会被编译；`android.kotlinOptions`（已移除）换成顶层 `kotlin { compilerOptions }`
+- **Material 已迁到官方 `material_ui` 包**：Flutter 3.47 起 `package:flutter/material.dart` 弃用，
+  `lib/` 全部 import 改为 `package:material_ui/material_ui.dart`（API 不变，纯换包）
 
 ## 开发
 
@@ -101,4 +128,6 @@ flutter pub get
 flutter test          # core 层单测（本地起假源服务/假 CDN，离线可跑）
 flutter analyze
 flutter run           # android / macos / windows
+# 桌面端播放内核冒烟（真接口、真出声；需完整 Xcode，手动跑不进回归）
+flutter test integration_test/playback_smoke_test.dart -d macos
 ```
