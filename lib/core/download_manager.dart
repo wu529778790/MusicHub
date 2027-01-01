@@ -96,15 +96,16 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 把所有已完成任务写盘（失败/进行中的不存）。
-  void _persist() {
+  /// 把所有已完成任务写盘（失败/进行中的不存）。返回的 Future 可等待——
+  /// Windows 不允许删除打开中的文件，调用方清理目录前要能等到写完。
+  Future<void> _persist() {
     final recs = <DownloadedRecord>[];
     for (final j in _jobs.values) {
       if (j.state != JobState.done || j.filePath.isEmpty) continue;
       recs.add(DownloadedRecord(
           song: j.song, filePath: j.filePath, bytes: j.received));
     }
-    unawaited(_store.save(recs));
+    return _store.save(recs);
   }
 
   /// 删除已下载文件与记录（对应用户在下载页点删除）。
@@ -117,7 +118,7 @@ class DownloadManager extends ChangeNotifier {
     _jobs.remove(key);
     job.state = JobState.idle;
     notifyListeners();
-    _persist();
+    unawaited(_persist());
     if (path.isNotEmpty) {
       try {
         final f = File(path);
@@ -163,7 +164,7 @@ class DownloadManager extends ChangeNotifier {
             ..total = song.bytes
             ..error = '';
           notifyListeners();
-          _persist();
+          await _persist();
           return;
         }
       }
@@ -208,7 +209,7 @@ class DownloadManager extends ChangeNotifier {
         ..error = e is DownloadCancelled ? '已取消' : _errMsg(e);
     }
     notifyListeners();
-    if (job.state == JobState.done) _persist();
+    if (job.state == JobState.done) await _persist();
   }
 
   /// 测试注入：绕过注册表现取直链（离线假源场景）。

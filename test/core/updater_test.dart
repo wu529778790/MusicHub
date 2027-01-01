@@ -125,18 +125,20 @@ void main() {
 
   group('findMacAppBundle', () {
     late Directory tmp;
+    // listSync() 返回的 path 用平台分隔符，期望值不能硬拼 '/'（Windows 会红）。
+    final sep = Platform.pathSeparator;
     setUp(() => tmp = Directory.systemTemp.createTempSync('mh_app_'));
     tearDown(() => tmp.deleteSync(recursive: true));
 
     test('第一层直接命中（ditto --keepParent 的包结构）', () {
-      Directory('${tmp.path}/MusicHub.app').createSync();
-      expect(findMacAppBundle(tmp)?.path, '${tmp.path}/MusicHub.app');
+      Directory('${tmp.path}${sep}MusicHub.app').createSync();
+      expect(findMacAppBundle(tmp)?.path, '${tmp.path}${sep}MusicHub.app');
     });
     test('外面套一层目录也能找到；文件类型的 .app 不算', () {
-      final inner = Directory('${tmp.path}/wrapper')..createSync();
-      Directory('${inner.path}/MusicHub.app').createSync();
-      File('${tmp.path}/._MusicHub.app').writeAsStringSync('AppleDouble');
-      expect(findMacAppBundle(tmp)?.path, '${inner.path}/MusicHub.app');
+      final inner = Directory('${tmp.path}${sep}wrapper')..createSync();
+      Directory('${inner.path}${sep}MusicHub.app').createSync();
+      File('${tmp.path}$sep._MusicHub.app').writeAsStringSync('AppleDouble');
+      expect(findMacAppBundle(tmp)?.path, '${inner.path}${sep}MusicHub.app');
     });
     test('没有 .app → null', () {
       File('${tmp.path}/readme.txt').writeAsStringSync('x');
