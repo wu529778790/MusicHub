@@ -1,30 +1,42 @@
 // 桌面端播放内核冒烟（开发期手动跑真接口，不进回归）：
 //   flutter test integration_test/playback_smoke_test.dart -d macos
+//   flutter test integration_test/playback_smoke_test.dart -d windows
 //
 // 在真实 App 进程里直接驱动 HubPlayer，覆盖「点播 → 取直链 → 下载前缀 → 本地 HTTP
 // 渐进流 → 原生解码出声」整条链路（macOS 是 AVFoundation，半成品走 http://127.0.0.1，
-// 受 ATS 约束——这正是单测覆盖不到、只能在真机验的那段）。
+// 受 ATS 约束；Windows 经 media_kit(mpv) 桥接——这正是单测覆盖不到、只能在真机验的那段）。
 // 判定：playing=true 且 duration 已知，并且播放位置在 1.5s 内确实推进。
-// 会把一首歌落到 ~/Documents/MusicHub（真实下载行为），跑完请自行清理。
+// 会把一首歌落到真实下载目录（macOS ~/Documents/MusicHub，Windows ~/Downloads；真实下载
+// 行为），跑完请自行清理。
 // ignore_for_file: avoid_print
+
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musichub/core/app_services.dart';
 import 'package:musichub/core/heuristics.dart';
 
 Future<void> main() async {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('macOS 边下边播：播放真正出声且进度推进', (tester) async {
-    // 与 main.dart 同口径：AudioPlayer 创建前先初始化后台媒体信息通道。
-    await JustAudioBackground.init(
-      androidNotificationChannelId: 'com.example.musichub.playback',
-      androidNotificationChannelName: 'MusicHub 播放',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
-    );
+  testWidgets('桌面端边下边播：播放真正出声且进度推进', (tester) async {
+    // 与 main.dart 同口径：AudioPlayer 创建前先初始化播放内核。
+    if (Platform.isWindows || Platform.isLinux) {
+      // Windows/Linux 经 media_kit(mpv) 桥接，必须在首次创建 AudioPlayer 前调用；
+      // 桌面端不初始化 JustAudioBackground（audio service 在桌面无意义，且会顶掉
+      // media_kit 平台实现——不分支直接跑会 MissingPluginException）。
+      JustAudioMediaKit.ensureInitialized();
+    } else {
+      await JustAudioBackground.init(
+        androidNotificationChannelId: 'com.example.musichub.playback',
+        androidNotificationChannelName: 'MusicHub 播放',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      );
+    }
     final s = AppServices();
     await s.downloads.load();
 

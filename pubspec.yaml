@@ -43,6 +43,9 @@ dependencies:
   package_info_plus: ^10.2.2
   open_filex: ^5.0.0
   just_audio_media_kit: ^2.1.0
+  # Windows 播放内核的原生库（libmpv-2.dll）。just_audio_media_kit 不传递依赖它，
+  # 缺了 main() 的 ensureInitialized 直接抛「Cannot find libmpv-2.dll」。
+  media_kit_libs_windows_audio: ^1.0.9
   archive: ^4.8.3
   material_ui: ^1.14.0
 
@@ -52,6 +55,7 @@ dev_dependencies:
 
   # 桌面端播放内核冒烟（真接口、真出声，手动跑不进回归）：
   #   flutter test integration_test/playback_smoke_test.dart -d macos
+  #   flutter test integration_test/playback_smoke_test.dart -d windows
   integration_test:
     sdk: flutter
 

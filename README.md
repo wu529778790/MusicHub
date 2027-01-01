@@ -128,6 +128,7 @@ flutter pub get
 flutter test          # core 层单测（本地起假源服务/假 CDN，离线可跑）
 flutter analyze
 flutter run           # android / macos / windows
-# 桌面端播放内核冒烟（真接口、真出声；需完整 Xcode，手动跑不进回归）
+# 桌面端播放内核冒烟（真接口、真出声；macOS 需完整 Xcode、Windows 需 VS Build Tools，手动跑不进回归）
 flutter test integration_test/playback_smoke_test.dart -d macos
+flutter test integration_test/playback_smoke_test.dart -d windows
 ```
