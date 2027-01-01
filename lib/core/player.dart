@@ -29,26 +29,27 @@ class HubPlayer extends ChangeNotifier {
   HubPlayer({required this.downloads, PlaybackStore? store})
       : store = store ?? PlaybackStore() {
     // 状态日志（冒烟期用 adb logcat / flutter run 观察）
-    _player.playerStateStream.listen((s) {
+    // 状态日志（冒烟期用 adb logcat / flutter run 观察）
+    _subs.add(_player.playerStateStream.listen((s) {
       debugPrint(
           '[HubPlayer] state=${s.processingState} playing=${s.playing}');
-    });
-    _player.positionStream.listen((_) {
+    }));
+    _subs.add(_player.positionStream.listen((_) {
       if (current == null || !_player.playing) return;
       if (DateTime.now().difference(_lastPersist) >= _kPersistInterval) {
         _persist();
       }
-    });
-    _player.durationStream.listen((d) {
+    }));
+    _subs.add(_player.durationStream.listen((d) {
       debugPrint('[HubPlayer] duration=$d');
-    });
+    }));
     // 播放态变化（焦点丢失/自动暂停等）同步通知 UI，别只靠 play()/toggle 的 notify。
-    _player.playingStream.listen((p) {
+    _subs.add(_player.playingStream.listen((p) {
       notifyListeners();
-    });
+    }));
     // 一首播完：优先排查「追尾」（播放跑赢下载、撞到已写入末尾），真播完才
     // 自动下一首/停在结尾。
-    _player.processingStateStream.listen((st) {
+    _subs.add(_player.processingStateStream.listen((st) {
       if (st == ProcessingState.completed && !_chasing) {
         final job = current == null ? null : downloads.jobOf(current!);
         if (job?.state == JobState.downloading) {
@@ -69,7 +70,7 @@ class HubPlayer extends ChangeNotifier {
         unawaited(_player.pause());
       }
       notifyListeners();
-    });
+    }));
   }
 
   final DownloadManager downloads;
@@ -78,6 +79,10 @@ class HubPlayer extends ChangeNotifier {
   final PlaybackStore store;
 
   final AudioPlayer _player = AudioPlayer();
+
+  /// just_audio 各流的订阅：dispose 时必须先取消，否则 _player.dispose() 后
+  /// 流里还会再来一个终态事件，对已 dispose 的 ChangeNotifier notify 会炸断言。
+  final List<StreamSubscription<dynamic>> _subs = [];
 
   /// 正在下载的半成品文件走本地 HTTP 渐进流播放：ExoPlayer 对本地文件在打开时
   /// 按当时长度封顶，播到半成品末尾就提前 completed（静音等下载完才续播）。
@@ -516,6 +521,10 @@ class HubPlayer extends ChangeNotifier {
   void dispose() {
     _sleepTimer?.cancel();
     _persist();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _subs.clear();
     _audioServer.close();
     _player.dispose();
     super.dispose();
