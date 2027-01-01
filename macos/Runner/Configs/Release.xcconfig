@@ -1,2 +1,13 @@
 #include "../../Flutter/Flutter-Release.xcconfig"
 #include "Warnings.xcconfig"
+
+// 正式包打通用二进制（Apple Silicon + Intel），GitHub Release 一个 zip 两类机器通吃；
+// Dart AOT 侧 flutter_assemble 按 ARCHS 逐架构 gen_snapshot 后 lipo 合并。
+// 注意：Flutter ≥ 3.47 才行——3.41 的通用包校验（lipo -verify_arch 一次传两个架构）
+// 与 Xcode 27 不兼容，上游修复 879ec7d5（#188625）。
+ARCHS = arm64 x86_64
+
+// 正式包不注入调试 entitlement：Xcode 默认所有配置都注入
+// com.apple.security.get-task-allow=true（允许调试器附加），Release 必须关掉，
+// 签名里只保留 Release.entitlements 写明的项。
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO

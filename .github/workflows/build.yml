@@ -1,7 +1,7 @@
 name: 构建
 
 # 每次推送 main（涉及 app 代码/构建配置）自动构建 Android APK + Windows 便携包
-# 并发布 GitHub Release；也可在 Actions 页手动触发（workflow_dispatch）。
+# + macOS 通用包并发布 GitHub Release；也可在 Actions 页手动触发（workflow_dispatch）。
 on:
   push:
     branches: [main]
@@ -9,14 +9,15 @@ on:
       - 'lib/**'
       - 'android/**'
       - 'windows/**'
+      - 'macos/**'
       - 'pubspec.yaml'
   workflow_dispatch:
     inputs:
-      # 手动触发时可指定平台（如只发 Windows），push 触发恒为双平台。
+      # 手动触发时可指定平台（如只发 macOS），push 触发恒为全平台。
       platforms:
-        description: '构建平台（all=双平台 / android / windows）'
+        description: '构建平台（all=全平台 / android / windows / macos）'
         type: choice
-        options: [all, android, windows]
+        options: [all, android, windows, macos]
         default: all
 
 # GITHUB_TOKEN 权限：删除旧构件（actions:write）+ 发布 Release（contents:write）。
@@ -28,7 +29,7 @@ jobs:
   # ---------- Android（arm64 APK，正式签名） ----------
   android:
     # 手动触发时按 platforms 选择构建；push 触发恒构建。
-    if: github.event_name == 'push' || inputs.platforms != 'windows'
+    if: github.event_name == 'push' || (inputs.platforms != 'windows' && inputs.platforms != 'macos')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,7 +111,7 @@ jobs:
 
   # ---------- Windows（x64 免安装便携 zip） ----------
   windows:
-    if: github.event_name == 'push' || inputs.platforms != 'android'
+    if: github.event_name == 'push' || (inputs.platforms != 'android' && inputs.platforms != 'macos')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -165,11 +166,89 @@ jobs:
             gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || echo "删除 $id 失败（可能已被并发构建删掉）"
           done
 
-  # ---------- 发版：两个构建 job 都绿后汇总发布 GitHub Release ----------
-  # 手动指定单平台时另一个 job 是 skipped：不视为失败，release 照常跑、
+  # ---------- macOS（universal .app 便携 zip：Apple Silicon + Intel 通用） ----------
+  # 通用包依赖 Flutter ≥ 3.47：3.41 的 lipo -verify_arch 校验与 Xcode 27 不兼容
+  # （上游修复 879ec7d5），别把 flutter-version 降回 3.4x。
+  macos:
+    if: github.event_name == 'push' || (inputs.platforms != 'android' && inputs.platforms != 'windows')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+
+      # 测试已在 android job 全量跑过，这里只构建。插件走 Swift Package Manager
+      # （开关写在 pubspec.yaml 的 flutter.config，本地/CI 同口径；仓库不带 Podfile）。
+      # 没有开发者证书：按工程里的 CODE_SIGN_IDENTITY="-" 做 ad-hoc 签名
+      # （用户首次打开需过 Gatekeeper，见 README）。
+      - name: 构建 macOS release
+        run: flutter build macos --release
+
+      # 产物自检：主程序与 Dart AOT 都必须是双架构（Release.xcconfig 的 ARCHS），
+      # 缺任一架构直接红，别把单架构的包当通用包发出去。
+      # AOT 真实文件在 Versions/A/App（App.framework/App 是指向它的符号链接）。
+      - name: 校验产物架构与签名
+        run: |
+          APP=build/macos/Build/Products/Release/MusicHub.app
+          MAIN="$APP/Contents/MacOS/MusicHub"
+          AOT="$APP/Contents/Frameworks/App.framework/Versions/A/App"
+          echo "主程序: $(lipo -archs "$MAIN")"
+          echo "AOT:   $(lipo -archs "$AOT")"
+          for bin in "$MAIN" "$AOT"; do
+            lipo -archs "$bin" | grep -qw arm64  || { echo "缺 arm64: $bin"; exit 1; }
+            lipo -archs "$bin" | grep -qw x86_64 || { echo "缺 x86_64: $bin"; exit 1; }
+          done
+          codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier' || true
+          # 正式包不得带 get-task-allow（允许调试器附加）。
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q get-task-allow \
+            && { echo "Release 签名里有 get-task-allow"; exit 1; } || echo "entitlements OK"
+
+      # 用系统 ditto 打包（Apple 推荐）：保留可执行位/符号链接/扩展属性，普通 zip
+      # 可能丢权限导致解出来打不开；--keepParent 让 zip 顶层就是 MusicHub.app，
+      # 用户解压即得 App，app 内更新也按这个结构找 .app。
+      - name: 打包 zip
+        run: |
+          version=$(grep -E '^version:' pubspec.yaml | cut -d' ' -f2 | cut -d'+' -f1)
+          ditto -c -k --keepParent build/macos/Build/Products/Release/MusicHub.app \
+            "MusicHub-v$version-macos-universal.zip"
+          ls -lh MusicHub-*-macos-universal.zip
+
+      - name: 上传 zip 构件（发版 job 汇总用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: MusicHub-*-macos-universal.zip
+          retention-days: 30
+
+      # macOS 包构件同样只留最新 3 个。收尾步骤不挡发版：失败仅告警。
+      - name: 清理旧构件（只留最新 3 个）
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PREFIX: macos-zip
+          KEEP: '3'
+        run: |
+          old_ids=$(gh api "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))] | sort_by(.created_at) | reverse | .[$KEEP:][] | .id")
+          if [ -z "$old_ids" ]; then
+            echo "没有需要清理的旧构件"
+            exit 0
+          fi
+          for id in $old_ids; do
+            echo "删除旧构件 $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || echo "删除 $id 失败（可能已被并发构建删掉）"
+          done
+
+  # ---------- 发版：三个构建 job 都绿后汇总发布 GitHub Release ----------
+  # 手动指定单平台时其余 job 是 skipped：不视为失败，release 照常跑、
   # 只发布实际构建出来的那部分资产。
   release:
-    needs: [android, windows]
+    needs: [android, windows, macos]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     steps:
@@ -187,6 +266,12 @@ jobs:
           name: windows-zip
           path: dist/windows
 
+      - uses: actions/download-artifact@v4
+        if: needs.macos.result == 'success'
+        with:
+          name: macos-zip
+          path: dist/macos
+
       - name: 发布 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -195,13 +280,15 @@ jobs:
           VERSION=$(grep -E '^version:' pubspec.yaml | cut -d' ' -f2 | cut -d'+' -f1)
           TAG="v$VERSION"
           APK="dist/android/app-release.apk"
-          ZIP=$(ls dist/windows/MusicHub-*-windows-x64.zip 2>/dev/null | head -1)
-          # 按实际构建结果收集资产（单平台发版时另一平台不存在）。
+          WINZIP=$(ls dist/windows/MusicHub-*-windows-x64.zip 2>/dev/null | head -1)
+          MACZIP=$(ls dist/macos/MusicHub-*-macos-universal.zip 2>/dev/null | head -1)
+          # 按实际构建结果收集资产（单平台发版时其余平台不存在）。
           ASSETS=()
           [ -f "$APK" ] && ASSETS+=("$APK")
-          [ -n "$ZIP" ] && [ -f "$ZIP" ] && ASSETS+=("$ZIP")
+          [ -n "$WINZIP" ] && [ -f "$WINZIP" ] && ASSETS+=("$WINZIP")
+          [ -n "$MACZIP" ] && [ -f "$MACZIP" ] && ASSETS+=("$MACZIP")
           if [ ${#ASSETS[@]} -eq 0 ]; then
-            echo "没有可发布的资产（两个构建 job 都没跑？）"
+            echo "没有可发布的资产（构建 job 都没跑？）"
             exit 1
           fi
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then

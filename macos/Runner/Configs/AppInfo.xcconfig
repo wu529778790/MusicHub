@@ -5,10 +5,11 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = musichub
+// 产物即 MusicHub.app（访达/程序坞/菜单栏显示名，窗口标题同源）；Android 侧 label 同为 MusicHub。
+PRODUCT_NAME = MusicHub
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = com.example.musichub
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 MusicHub. All rights reserved.

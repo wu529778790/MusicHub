@@ -2,7 +2,9 @@
 /// 版本比较 → 分片下载 → 安装。
 ///
 /// Android：下载 APK → open_filex 唤起系统安装器；
-/// Windows：下载 zip → 解压到临时目录 → 资源管理器打开（手动换新版）。
+/// Windows：下载 zip → 解压到临时目录 → 资源管理器打开（手动换新版）；
+/// macOS：下载 zip → ditto 解压（保可执行位/符号链接/签名）→ 拉起独立脚本，
+///         本进程退出后原位替换 .app 并重新打开（替换不了则在访达定位新版手动拖）。
 ///
 /// 版本口径：Release tag = `v<pubspec version>`（CI 从 pubspec.yaml 读），
 /// 本机版本取 package_info（Android versionName）。
@@ -43,19 +45,103 @@ List<int> _parts(String v) {
   ];
 }
 
+/// 更新目标平台：决定 Release 资产名、更新包后缀与安装方式。
+enum UpdateTarget { android, windows, macos }
+
+/// 本机更新目标（Windows/macOS 之外一律按 Android 处理）。
+UpdateTarget get currentUpdateTarget => Platform.isWindows
+    ? UpdateTarget.windows
+    : Platform.isMacOS
+        ? UpdateTarget.macos
+        : UpdateTarget.android;
+
 /// Release 更新资产名（CI 侧固定命名，app 直接按 tag 拼 URL）。
-/// Android=arm64 APK，Windows=x64 zip（免安装便携包）。
-String releaseAssetName(String tag, {required bool isWindows}) => isWindows
-    ? 'MusicHub-$tag-windows-x64.zip'
-    : 'MusicHub-$tag-arm64.apk';
+/// Android=arm64 APK，Windows=x64 zip（免安装便携包），
+/// macOS=universal zip（Apple Silicon + Intel 通用，内含 MusicHub.app；
+/// 出通用包需 Flutter ≥ 3.47，见 Release.xcconfig 注释）。
+String releaseAssetName(String tag, UpdateTarget target) => switch (target) {
+      UpdateTarget.android => 'MusicHub-$tag-arm64.apk',
+      UpdateTarget.windows => 'MusicHub-$tag-windows-x64.zip',
+      UpdateTarget.macos => 'MusicHub-$tag-macos-universal.zip',
+    };
+
+/// API 兜底路径里按名字认本平台的资产：按「平台关键字 + 后缀」匹配
+/// （zip 在 Windows/macOS 之间靠 `-windows-`/`-macos-` 区分，不能只看后缀）。
+bool isReleaseAssetFor(String assetName, UpdateTarget target) {
+  final n = assetName.toLowerCase();
+  return switch (target) {
+    UpdateTarget.android => n.endsWith('.apk'),
+    UpdateTarget.windows => n.endsWith('.zip') && n.contains('-windows-'),
+    UpdateTarget.macos => n.endsWith('.zip') && n.contains('-macos-'),
+  };
+}
 
 /// 更新包临时文件名（按 tag 隔离，避免旧版本残留文件被断点续传接着写）。
 /// 只保留安全字符，防止奇葩 tag 带出路径分隔符。
-String updatePackageFileName(String tag, {required bool isWindows}) {
+String updatePackageFileName(String tag, UpdateTarget target) {
   final safe = tag.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-  final ext = isWindows ? 'zip' : 'apk';
+  final ext = switch (target) {
+    UpdateTarget.android => 'apk',
+    UpdateTarget.windows || UpdateTarget.macos => 'zip',
+  };
   return 'musichub_update_${safe.isEmpty ? 'unknown' : safe}.$ext';
 }
+
+/// 从可执行文件路径取所在 .app 包路径：
+/// `/Applications/MusicHub.app/Contents/MacOS/MusicHub` → `/Applications/MusicHub.app`。
+/// 不是从 .app 里启动（裸二进制/路径不规范）返回 ''——此时无法原位替换。
+String macAppBundlePath(String executablePath) {
+  const marker = '.app/Contents/MacOS/';
+  final norm = executablePath.replaceAll('\\', '/');
+  // 只要绝对路径：脚本里要拿它做 mv，相对路径在脚本的工作目录下未必指向同一个包。
+  if (!norm.startsWith('/')) return '';
+  final i = norm.lastIndexOf(marker);
+  if (i < 0 || i + marker.length >= norm.length) return '';
+  return norm.substring(0, i + '.app'.length);
+}
+
+/// 在解压目录里找 .app（CI 用 ditto --keepParent 打包，正常就在第一层；
+/// 多搜一层兼容外面再套目录的包）。找不到返回 null。
+Directory? findMacAppBundle(Directory extracted, {int depth = 0}) {
+  for (final e in extracted.listSync()) {
+    if (e is! Directory) continue;
+    if (e.path.endsWith('.app')) return e;
+    if (depth < 2) {
+      final hit = findMacAppBundle(e, depth: depth + 1);
+      if (hit != null) return hit;
+    }
+  }
+  return null;
+}
+
+/// macOS 原位替换脚本（`/bin/sh -c` 执行；`$1`=本进程 pid，`$2`=旧 .app，`$3`=解压出的新 .app）。
+///
+/// 流程：等旧进程退出（最多 60s）→ 旧包改名备份 → 新包挪到原路径 → 删备份并重新打开。
+/// 新包挪不进去就把备份挪回去（旧版仍在）；旧包一开始就动不了（Gatekeeper 转置到
+/// 只读随机路径 / 目录无写权限）则不折腾——两条失败路径都在访达定位新版，
+/// 交给用户手动拖进「应用程序」覆盖。POSIX sh，不依赖 bash。
+const String macReplaceScript = r'''
+PID="$1"
+APP="$2"
+NEW="$3"
+OLD="$APP.old.$PID"
+i=0
+while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 200 ]; do
+  sleep 0.3
+  i=$((i + 1))
+done
+if mv "$APP" "$OLD" 2>/dev/null; then
+  if mv "$NEW" "$APP" 2>/dev/null; then
+    rm -rf "$OLD"
+    open "$APP"
+  else
+    mv "$OLD" "$APP"
+    open -R "$NEW"
+  fi
+else
+  open -R "$NEW"
+fi
+''';
 
 /// 已有本地文件能否直接续传：只有远端总长已知且与本地长度完全一致才复用。
 /// 长度不同（旧版本残留/半成品被覆盖）必须删掉重下，否则续传拼出混合包，
@@ -83,7 +169,7 @@ class Updater extends ChangeNotifier {
 
   static const repo = 'wu529778790/MusicHub';
 
-  bool get _isWindows => Platform.isWindows;
+  final UpdateTarget _target = currentUpdateTarget;
 
   UpdatePhase phase = UpdatePhase.idle;
   String error = '';
@@ -138,8 +224,7 @@ class Updater extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await getTemporaryDirectory();
-      final fileName = updatePackageFileName(latestVersion,
-          isWindows: _isWindows);
+      final fileName = updatePackageFileName(latestVersion, _target);
       final path = '${dir.path}${Platform.pathSeparator}$fileName';
       // 清掉旧命名/旧版本的更新包与解压残留目录。
       await for (final ent in dir.list()) {
@@ -189,18 +274,55 @@ class Updater extends ChangeNotifier {
 
   /// 安装。Android：open_filex 唤起系统安装器（自带 FileProvider 与
   /// 「未知来源」引导）；Windows：解压 zip 到同级目录并打开资源管理器，
-  /// 用户关掉旧版后把新文件夹里的内容覆盖过去（便携包，不写注册表）。
+  /// 用户关掉旧版后把新文件夹里的内容覆盖过去（便携包，不写注册表）；
+  /// macOS：拉起独立脚本后本进程退出，由脚本原位替换 .app 并重新打开。
+  /// 失败回到 error 态（设置页能看到原因），不抛未处理异常。
   Future<void> install() async {
     if (apkPath.isEmpty) return;
-    if (_isWindows) {
-      final dest =
-          Directory('${apkPath.substring(0, apkPath.length - 4)}_extracted');
-      await extractFileToDisk(apkPath, dest.path);
-      await Process.run('explorer.exe', [dest.path]);
-      return;
+    try {
+      switch (_target) {
+        case UpdateTarget.windows:
+          final dest = Directory(
+              '${apkPath.substring(0, apkPath.length - 4)}_extracted');
+          await extractFileToDisk(apkPath, dest.path);
+          await Process.run('explorer.exe', [dest.path]);
+        case UpdateTarget.macos:
+          await _installMac();
+        case UpdateTarget.android:
+          await OpenFilex.open(
+              apkPath, type: 'application/vnd.android.package-archive');
+      }
+    } catch (e) {
+      phase = UpdatePhase.error;
+      error = _cleanErr(e);
+      notifyListeners();
     }
-    await OpenFilex.open(
-        apkPath, type: 'application/vnd.android.package-archive');
+  }
+
+  /// macOS 安装：ditto 解压（archive 包解出来主程序没有可执行位，App 打不开，
+  /// 所以用系统 ditto）→ 找到新 .app → 拉起独立 sh 等本进程退出后替换并重开。
+  Future<void> _installMac() async {
+    final dest =
+        Directory('${apkPath.substring(0, apkPath.length - 4)}_extracted');
+    final r =
+        await Process.run('/usr/bin/ditto', ['-x', '-k', apkPath, dest.path]);
+    if (r.exitCode != 0) {
+      throw Exception('解压更新包失败：${r.stderr.toString().trim()}');
+    }
+    final newApp = findMacAppBundle(dest);
+    if (newApp == null) throw Exception('更新包里没有找到 MusicHub.app');
+    final app = macAppBundlePath(Platform.resolvedExecutable);
+    if (app.isEmpty) {
+      // 不是从 .app 启动（开发期裸产物）：没法原位替换，定位新版交给用户。
+      await Process.run('/usr/bin/open', ['-R', newApp.path]);
+      throw Exception(
+          '当前不是从 MusicHub.app 运行，已在新版位置打开访达，请手动替换');
+    }
+    // 脚本独立于本进程（detached）：本进程退出后它还在，负责替换与重新打开。
+    await Process.start(
+        '/bin/sh', ['-c', macReplaceScript, 'sh', '$pid', app, newApp.path],
+        mode: ProcessStartMode.detached);
+    exit(0);
   }
 
   /// 定位最新 Release：主路 = releases/latest 的 302 Location 直接拿 tag
@@ -218,7 +340,7 @@ class Updater extends ChangeNotifier {
       final tag = parseTagFromLocation(
           res.headers.value(HttpHeaders.locationHeader) ?? '');
       if (tag.isNotEmpty) {
-        final asset = releaseAssetName(tag, isWindows: _isWindows);
+        final asset = releaseAssetName(tag, _target);
         return (
           tag,
           'https://github.com/$repo/releases/download/$tag/$asset'
@@ -231,11 +353,11 @@ class Updater extends ChangeNotifier {
     }
     final json = await _fetchRelease();
     final tag = ((json['tag_name'] as String?) ?? '').trim();
-    final suffix = _isWindows ? '.zip' : '.apk';
     var apkUrl = '';
     for (final a in (json['assets'] as List<dynamic>? ?? const [])) {
       final u = (a as Map)['browser_download_url'] as String?;
-      if (u != null && u.toLowerCase().endsWith(suffix)) {
+      final name = (a['name'] as String?) ?? '';
+      if (u != null && isReleaseAssetFor(name, _target)) {
         apkUrl = u;
         break;
       }

@@ -50,6 +50,11 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+  # 桌面端播放内核冒烟（真接口、真出声，手动跑不进回归）：
+  #   flutter test integration_test/playback_smoke_test.dart -d macos
+  integration_test:
+    sdk: flutter
+
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your

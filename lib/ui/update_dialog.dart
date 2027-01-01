@@ -1,8 +1,11 @@
 /// 启动更新弹窗 —— App 启动自动检查，发现新版本直接弹窗；
 /// 「立即升级」一键完成 下载 → 下载完成自动唤起系统安装器（不用点两次）。
+/// macOS 下下载完成会自动退出、原位替换为新版并重新打开。
 library;
 
-import 'package:flutter/material.dart';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
 
 import '../core/updater.dart';
 import 'theme.dart';
@@ -92,7 +95,9 @@ class _UpdateDialog extends StatelessWidget {
       UpdatePhase.downloading => u.progress == null
           ? '正在准备下载…'
           : '正在下载 ${(u.progress! * 100).toStringAsFixed(0)}%',
-      UpdatePhase.ready => '下载完成，正在准备安装…',
+      UpdatePhase.ready => Platform.isMacOS
+          ? '下载完成，即将退出并替换为新版本，然后重新打开…'
+          : '下载完成，正在准备安装…',
       UpdatePhase.error => '${u.error}（点「以后再说」关闭，可到设置里重试）',
       _ => '',
     };

@@ -2,8 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- 不走 App Store（GitHub Release 直接分发），关闭沙盒：
+	     1) 下载目录与 Windows 一致落 ~/Documents/MusicHub（沙盒下会被塞进
+	        ~/Library/Containers/... 用户根本找不到）；
+	     2) 在线更新要在本进程退出后原位替换 .app 并重新打开，沙盒内做不到。
+	     network.client 保留：出网（四源接口/CDN/更新包）。 -->
 	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<false/>
 	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>
